@@ -1,9 +1,9 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { User, ShieldCheck, Database, Brain, Bell, ChevronDown, Eye, EyeOff, PlugZap } from 'lucide-react'
+import { User, ShieldCheck, Database, Brain, Bell, ChevronDown, Eye, EyeOff, PlugZap, RefreshCw } from 'lucide-react'
 import { apiUrl } from '@/lib/api-url'
 import { isSelfHostWeb, supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
-import { PROVIDERS, PROVIDER_LABELS, PROVIDER_BASE_URLS, PROVIDER_DEFAULT_MODELS } from '@wyckoff/shared'
+import { PROVIDERS, PROVIDER_LABELS, PROVIDER_BASE_URLS, PROVIDER_DEFAULT_MODELS, PROVIDER_PRESET_MODELS } from '@wyckoff/shared'
 import type { Provider } from '@wyckoff/shared'
 import { usePreferences } from '@/lib/preferences'
 import { buildSettingsCapabilityRows, summarizeSettingsCapabilities } from '@/lib/settings-capabilities'
@@ -621,30 +621,170 @@ function ModelPanel({ chatProvider, configs, setChatProvider, updateConfig }: {
   )
 }
 
+const CUSTOM_MODEL_VALUE = '__custom__'
+
 function ProviderDetails({ provider, config, updateConfig }: {
   provider: Provider
   config?: ProviderConfig
   updateConfig: (provider: string, field: keyof ProviderConfig, value: string) => void
 }) {
   const { t } = usePreferences()
-  const hasKey = config?.api_key
+  const apiKey = config?.api_key || ''
+  const model = config?.model || ''
+  const baseUrl = config?.base_url || ''
   return (
     <details className="group rounded-2xl border border-border bg-card/45 overflow-hidden [&_summary::-webkit-details-marker]:hidden" open={provider === 'gemini' || provider === 'muse'}>
       <summary className="flex items-center justify-between cursor-pointer p-4 text-xs font-bold select-none hover:bg-muted/30 transition-colors">
         <div className="flex items-center gap-2">
           <span>{PROVIDER_LABELS[provider]}</span>
-          {hasKey && <span className="flex h-1.5 w-1.5 rounded-full bg-indigo-500 pulse-dot" />}
+          {apiKey && <span className="flex h-1.5 w-1.5 rounded-full bg-indigo-500 pulse-dot" />}
         </div>
         <span className="text-muted-foreground transition-transform duration-200 group-open:rotate-180">
           <ChevronDown size={14} />
         </span>
       </summary>
       <div className="space-y-4 border-t border-border/50 p-4 bg-muted/10">
-        <Input label={t('settings.apiKey')} type="password" value={config?.api_key || ''} onChange={(value) => updateConfig(provider, 'api_key', value)} placeholder="AIza... / meta-... / sk-..." />
-        <Input label={t('settings.model')} value={config?.model || ''} onChange={(value) => updateConfig(provider, 'model', value)} placeholder={PROVIDER_DEFAULT_MODELS[provider]} />
-        <Input label={t('settings.baseUrl')} value={config?.base_url || ''} onChange={(value) => updateConfig(provider, 'base_url', value)} placeholder={PROVIDER_BASE_URLS[provider]} />
+        <Input label={t('settings.apiKey')} type="password" value={apiKey} onChange={(value) => updateConfig(provider, 'api_key', value)} placeholder="AIza... / meta-... / sk-..." />
+        <ModelSelectorField
+          provider={provider}
+          apiKey={apiKey}
+          baseUrl={baseUrl}
+          value={model}
+          onChange={(value) => updateConfig(provider, 'model', value)}
+        />
+        <Input label={t('settings.baseUrl')} value={baseUrl} onChange={(value) => updateConfig(provider, 'base_url', value)} placeholder={PROVIDER_BASE_URLS[provider]} />
       </div>
     </details>
+  )
+}
+
+function useProviderModels(provider: Provider, trimmedKey: string, baseUrl: string) {
+  const [models, setModels] = useState<string[]>(() => [...PROVIDER_PRESET_MODELS[provider]])
+  const [loading, setLoading] = useState(false)
+  const [statusNote, setStatusNote] = useState('')
+
+  const loadModels = useCallback(async (signal?: AbortSignal) => {
+    if (trimmedKey.length < 6) {
+      setModels([...PROVIDER_PRESET_MODELS[provider]])
+      setStatusNote('')
+      return
+    }
+    setLoading(true)
+    setStatusNote('')
+    try {
+      const token = await currentAccessToken()
+      const resp = await fetch(apiUrl('/api/settings/models'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ provider, api_key: trimmedKey, base_url: baseUrl.trim() }),
+        signal,
+      })
+      const data = (await resp.json().catch(() => null)) as { live?: boolean; models?: string[]; error?: string } | null
+      if (signal?.aborted) return
+      const next = Array.isArray(data?.models) && data.models.length > 0 ? data.models : [...PROVIDER_PRESET_MODELS[provider]]
+      setModels(next)
+      setStatusNote(data?.live ? `已从 API 获取 ${next.length} 个模型` : (data?.error ? `${data.error}，已展示预设列表` : '已加载预设模型'))
+    } catch {
+      if (signal?.aborted) return
+      setModels([...PROVIDER_PRESET_MODELS[provider]])
+      setStatusNote('拉取失败，已展示预设列表')
+    } finally {
+      if (!signal?.aborted) setLoading(false)
+    }
+  }, [provider, trimmedKey, baseUrl])
+
+  useEffect(() => {
+    if (trimmedKey.length < 6) {
+      setModels([...PROVIDER_PRESET_MODELS[provider]])
+      setStatusNote('')
+      return
+    }
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => { void loadModels(controller.signal) }, 500)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [trimmedKey, provider, baseUrl, loadModels])
+
+  return { models, loading, statusNote, loadModels }
+}
+
+function ModelSelectorField({ provider, apiKey, baseUrl, value, onChange }: {
+  provider: Provider
+  apiKey: string
+  baseUrl: string
+  value: string
+  onChange: (v: string) => void
+}) {
+  const { t } = usePreferences()
+  const [customMode, setCustomMode] = useState(false)
+  const trimmedKey = apiKey.trim()
+  const { models, loading, statusNote, loadModels } = useProviderModels(provider, trimmedKey, baseUrl)
+
+  const options = useMemo(() => {
+    const list = [...models]
+    if (value && !list.includes(value)) list.unshift(value)
+    return list
+  }, [models, value])
+
+  const selectValue = customMode ? CUSTOM_MODEL_VALUE : (value || options[0] || PROVIDER_DEFAULT_MODELS[provider])
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label className="block text-xs font-semibold text-muted-foreground">{t('settings.model')}</label>
+        {trimmedKey.length >= 6 && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadModels()}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw size={11} className={loading ? 'animate-spin' : ''} />
+            {loading ? '获取中...' : '刷新模型列表'}
+          </button>
+        )}
+      </div>
+      <select
+        value={trimmedKey ? selectValue : ''}
+        disabled={!trimmedKey}
+        onChange={(e) => {
+          const picked = e.target.value
+          if (picked === CUSTOM_MODEL_VALUE) {
+            setCustomMode(true)
+            return
+          }
+          setCustomMode(false)
+          onChange(picked)
+        }}
+        className="w-full rounded-xl border border-border bg-background/80 px-3.5 py-2.5 text-sm outline-none transition focus:ring-2 focus:ring-primary/20 focus:border-primary disabled:opacity-60 disabled:cursor-not-allowed"
+      >
+        {!trimmedKey ? (
+          <option value="">请先输入上方 API Key，再选择模型类型</option>
+        ) : (
+          <>
+            {options.map((item) => (
+              <option key={item} value={item}>{item}</option>
+            ))}
+            <option value={CUSTOM_MODEL_VALUE}>自定义模型名称...</option>
+          </>
+        )}
+      </select>
+      {trimmedKey && customMode && (
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={PROVIDER_DEFAULT_MODELS[provider]}
+          className="w-full rounded-xl border border-border bg-background/50 px-3.5 py-2 text-sm outline-none transition focus:ring-2 focus:ring-primary/20 focus:border-primary"
+        />
+      )}
+      {statusNote && <p className="text-[11px] text-muted-foreground">{statusNote}</p>}
+    </div>
   )
 }
 

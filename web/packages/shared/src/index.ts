@@ -6,6 +6,7 @@ export {
   PROVIDER_LABELS,
   PROVIDER_BASE_URLS,
   PROVIDER_DEFAULT_MODELS,
+  PROVIDER_PRESET_MODELS,
   TABLE_NAMES,
   isAllowedModelBaseUrl,
   isSafeProviderBaseUrl,

@@ -6,6 +6,7 @@ import { z } from 'zod'
 import {
   PROVIDER_BASE_URLS,
   PROVIDER_DEFAULT_MODELS,
+  PROVIDER_PRESET_MODELS,
   fetchTradingViewBars,
   fetchTradingViewQuotes,
   isAllowedModelBaseUrl,
@@ -39,6 +40,35 @@ settingsRoutes.put('/', async (c) => {
   }
   const saved = await saveSelfHostSettings(c.env, c.get('auth').userId, body)
   return c.json(saved)
+})
+
+settingsRoutes.post('/models', async (c) => {
+  const body = await c.req.json().catch(() => null)
+  const parsed = MODEL_LIST_SCHEMA.safeParse(body)
+  if (!parsed.success) return c.json({ ok: false, live: false, models: [], error: '请先输入有效的 API Key' }, 400)
+
+  const { provider, api_key: apiKey, base_url: rawBaseUrl } = parsed.data
+  const presets = [...PROVIDER_PRESET_MODELS[provider]]
+  const baseUrl = allowedProviderBaseUrl(provider, rawBaseUrl, c.env.ALLOWED_CUSTOM_MODEL_ORIGINS)
+  if (!baseUrl) {
+    return c.json({ ok: false, live: false, models: presets, error: 'Base URL 不在安全允许列表内，已展示内置模型列表' })
+  }
+
+  try {
+    const liveModels = await fetchProviderModels(provider, apiKey, baseUrl, c.req.raw.signal)
+    if (liveModels.length > 0) {
+      return c.json({ ok: true, live: true, provider, models: liveModels })
+    }
+    return c.json({ ok: true, live: false, provider, models: presets })
+  } catch (error) {
+    return c.json({
+      ok: false,
+      live: false,
+      provider,
+      models: presets,
+      error: normalizeConnectivityError(error),
+    })
+  }
 })
 
 settingsRoutes.post('/test-model', async (c) => {
@@ -104,12 +134,94 @@ settingsRoutes.post('/test-data-source', async (c) => {
   }
 })
 
+const MODEL_LIST_SCHEMA = z.object({
+  provider: z.enum(['gemini', 'muse', 'openai', 'deepseek', 'anthropic']),
+  api_key: z.string().trim().min(1),
+  base_url: z.string().trim().optional().default(''),
+})
+
 const MODEL_TEST_SCHEMA = z.object({
   provider: z.enum(['gemini', 'muse', 'openai', 'deepseek', 'anthropic']),
   api_key: z.string().trim().min(1),
   model: z.string().trim().min(1),
   base_url: z.string().trim().optional().default(''),
 })
+
+const NON_CHAT_MODEL_RE = /(?:embedding|embed|imagen|veo|aqa|tts|whisper|dall-e|moderation|sora|audio-preview|transcribe|realtime|babbage|davinci)/i
+
+export async function fetchProviderModels(
+  provider: Provider,
+  apiKey: string,
+  baseUrl: string,
+  signal?: AbortSignal,
+  fetcher: typeof globalThis.fetch = globalThis.fetch,
+): Promise<string[]> {
+  const cleanBase = baseUrl.replace(/\/+$/, '')
+  const isOfficialGemini = provider === 'gemini' && cleanBase.startsWith('https://generativelanguage.googleapis.com')
+  const url = isOfficialGemini
+    ? 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100'
+    : provider === 'anthropic'
+      ? `${cleanBase}/v1/models`
+      : `${cleanBase}/models`
+
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (isOfficialGemini) {
+    headers['x-goog-api-key'] = apiKey
+  } else if (provider === 'anthropic') {
+    headers['x-api-key'] = apiKey
+    headers['anthropic-version'] = '2023-06-01'
+  } else {
+    headers.Authorization = `Bearer ${apiKey}`
+  }
+
+  const resp = await fetcher(url, { headers, redirect: 'manual', signal: signal ?? AbortSignal.timeout(12_000) })
+  if (!resp.ok) {
+    throw new Error(`拉取模型列表失败 (HTTP ${resp.status})`)
+  }
+  const payload = (await resp.json().catch(() => ({}))) as {
+    models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>
+    data?: Array<{ id?: string }>
+  }
+  return extractModelIds(provider, payload)
+}
+
+function extractModelIds(
+  provider: Provider,
+  payload: { models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>; data?: Array<{ id?: string }> },
+): string[] {
+  const rawIds: string[] = []
+  if (Array.isArray(payload.models)) {
+    for (const item of payload.models) {
+      const methods = item.supportedGenerationMethods
+      if (Array.isArray(methods) && !methods.includes('generateContent')) continue
+      const id = String(item.name || '').replace(/^models\//, '').trim()
+      if (id && !NON_CHAT_MODEL_RE.test(id)) rawIds.push(id)
+    }
+  }
+  if (Array.isArray(payload.data)) {
+    for (const item of payload.data) {
+      const id = String(item.id || '').trim()
+      if (id && !NON_CHAT_MODEL_RE.test(id)) rawIds.push(id)
+    }
+  }
+  const presets = PROVIDER_PRESET_MODELS[provider]
+  const seen = new Set<string>()
+  const ordered: string[] = []
+  // Keep known recommended presets first when present in live results.
+  for (const preferred of presets) {
+    if (rawIds.includes(preferred) && !seen.has(preferred)) {
+      seen.add(preferred)
+      ordered.push(preferred)
+    }
+  }
+  for (const id of rawIds.sort()) {
+    if (!seen.has(id)) {
+      seen.add(id)
+      ordered.push(id)
+    }
+  }
+  return ordered
+}
 
 function normalizeModelConfig(config: ModelTestConfig): Required<ModelTestConfig> {
   const provider = config.provider

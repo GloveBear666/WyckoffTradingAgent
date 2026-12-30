@@ -110,6 +110,40 @@ export const PROVIDER_DEFAULT_MODELS: Record<Provider, string> = {
   anthropic: 'claude-sonnet-4-20250514',
 }
 
+export const PROVIDER_PRESET_MODELS: Record<Provider, readonly string[]> = {
+  gemini: [
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
+    'gemini-3.1-pro-preview',
+    'gemini-3-flash-preview',
+    'gemini-2.5-flash-lite',
+  ],
+  muse: [
+    'muse-spark-1.3',
+    'muse-wonder-1.0',
+    'muse-ember-1.1',
+  ],
+  openai: [
+    'gpt-4.1',
+    'gpt-4.1-mini',
+    'gpt-4o',
+    'o4-mini',
+    'o3',
+  ],
+  deepseek: [
+    'deepseek-v4-flash',
+    'deepseek-v4-pro',
+    'deepseek-chat',
+    'deepseek-reasoner',
+  ],
+  anthropic: [
+    'claude-sonnet-4-5',
+    'claude-opus-4-1',
+    'claude-sonnet-4-20250514',
+    'claude-3-5-haiku-latest',
+  ],
+}
+
 export const TABLE_NAMES = {
   USER_SETTINGS: 'user_settings',
   PORTFOLIOS: 'portfolios',
