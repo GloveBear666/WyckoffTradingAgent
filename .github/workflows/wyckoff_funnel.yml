@@ -1,9 +1,10 @@
 name: Wyckoff Funnel
 
 on:
-  schedule:
-    # 北京时间周日到周四 17:17（UTC 9:17），为下一交易日做盘后准备。
-    - cron: '17 9 * * 0-4'
+  # 自托管分支停用上游定时任务，保留 workflow_dispatch 按需手动触发。
+  # schedule:
+  #   # 北京时间周日到周四 17:17（UTC 9:17），为下一交易日做盘后准备。
+  #   - cron: '17 9 * * 0-4'
   workflow_dispatch:
     inputs:
       end_calendar_day:

@@ -3,8 +3,9 @@ name: Refresh HK US Universe
 # 每周日 UTC 13:30（北京时间 21:30）。放在周日是为了避开交易日的港美漏斗，
 # 不是为了排在其他周日任务之后。有差异才开 PR，不直接推 main。
 on:
-  schedule:
-    - cron: "30 13 * * 0"
+  # 自托管分支停用上游定时任务，保留 workflow_dispatch 按需手动触发。
+  # schedule:
+  #   - cron: "30 13 * * 0"
   workflow_dispatch:
 
 permissions:

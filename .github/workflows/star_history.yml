@@ -9,8 +9,9 @@ name: Star History
 # README 图表提交。图仍自托管：不能停 cron，否则会冻在最后一次运行那天且 README
 # 不会显示过期提示。
 on:
-  schedule:
-    - cron: "0 12 * * 0" # 每周日 UTC 12:00 ≈ 北京时间 20:00
+  # 自托管分支停用上游定时任务，保留 workflow_dispatch 按需手动触发。
+  # schedule:
+  #   - cron: "0 12 * * 0" # 每周日 UTC 12:00 ≈ 北京时间 20:00
   workflow_dispatch:
 
 # 顶层保持最小权限；写权限只下放给真正要提交图表的 job（check_workflow_hygiene 要求

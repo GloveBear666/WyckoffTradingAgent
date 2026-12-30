@@ -9,8 +9,9 @@ on:
   # 才起跑），错过开盘前窗口。但盘前态的另一个消费方是 Step4（北京 20:15），迟到几小时对它毫无
   # 影响——缺失才会让它降级成 UNKNOWN 禁买一整天。外部触发器实测连续 4 个周一周二未触发，
   # 期间 Step4 因此禁买，故补上这条纯服务于 Step4 的兜底。
-  schedule:
-    - cron: "20 2 * * 1-5"
+  # 自托管分支停用上游定时任务，保留 workflow_dispatch 按需手动触发。
+  # schedule:
+  #   - cron: "20 2 * * 1-5"
   workflow_dispatch:
 
 concurrency:
