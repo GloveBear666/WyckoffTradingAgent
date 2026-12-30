@@ -160,6 +160,20 @@ function loadDotEnvIfPresent(): void {
   }
 }
 
+const STATIC_FILE_EXT_RE = /\.[a-z0-9]{1,8}$/i
+
+export function shouldFallbackToSpaIndex(relPath: string): boolean {
+  if (!relPath || relPath === 'index.html') return true
+  if (relPath.startsWith('assets/') || relPath.startsWith('market-data/')) return false
+  return !STATIC_FILE_EXT_RE.test(relPath)
+}
+
+export function cacheControlForStatic(relPath: string): string {
+  return relPath.startsWith('assets/')
+    ? 'public, max-age=31536000, immutable'
+    : 'no-cache'
+}
+
 async function tryServeStatic(res: ServerResponse, distDir: string, reqPath: string): Promise<boolean> {
   const cleanPath = decodeURIComponent(reqPath.split('?')[0] || '/')
   const rel = cleanPath === '/' ? 'index.html' : cleanPath.replace(/^\/+/, '')
@@ -167,16 +181,22 @@ async function tryServeStatic(res: ServerResponse, distDir: string, reqPath: str
   const candidate = path.resolve(resolvedDist, rel)
   if (candidate !== resolvedDist && !candidate.startsWith(resolvedDist + path.sep)) return false
 
-  for (const file of [candidate, path.join(distDir, 'index.html')]) {
+  // Never serve index.html for missing JS/CSS/asset requests (prevents MIME-mismatch chunk crashes).
+  const targets = shouldFallbackToSpaIndex(rel)
+    ? [candidate, path.join(distDir, 'index.html')]
+    : [candidate]
+
+  for (const file of targets) {
     try {
       const stat = await fs.stat(file)
       if (!stat.isFile()) continue
       const ext = path.extname(file).toLowerCase()
+      const servedRel = file === candidate ? rel : 'index.html'
       const content = await fs.readFile(file)
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+        'Cache-Control': cacheControlForStatic(servedRel),
       })
       res.end(content)
       return true
@@ -238,8 +258,12 @@ export function startSelfHostServer() {
       }
       const served = await tryServeStatic(res, distDir, reqPath)
       if (!served) {
-        res.writeHead(404, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ error: 'Web build not found; run pnpm --filter @wyckoff/web build first.' }))
+        const cleanRel = decodeURIComponent(reqPath.split('?')[0] || '/').replace(/^\/+/, '')
+        const msg = shouldFallbackToSpaIndex(cleanRel)
+          ? 'Web build not found; run pnpm --filter @wyckoff/web build first.'
+          : 'Not Found'
+        res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' })
+        res.end(JSON.stringify({ error: msg }))
       }
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' })

@@ -176,6 +176,7 @@ jobs:
           src/lib/__tests__/provider-constants.test.ts
           src/lib/__tests__/product-analytics.test.ts
           src/lib/__tests__/llm-stream.test.ts
+          src/components/__tests__/error-boundary.test.ts
       - name: Smoke-test standalone self-host server
         shell: bash
         run: |

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { BookOpen } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { isSelfHostWeb, supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { usePreferences } from '@/lib/preferences'
 import { WyckoffLoading } from '@/components/loading'
@@ -65,6 +65,7 @@ function useShadowLedger() {
   return useQuery({
     queryKey: ['shadow-ledger', userId || 'guest'],
     queryFn: async () => {
+      if (isSelfHostWeb) return requestShadowLedger('selfhost-local')
       const { data: { session } } = await supabase.auth.getSession()
       return requestShadowLedger(session?.access_token)
     },

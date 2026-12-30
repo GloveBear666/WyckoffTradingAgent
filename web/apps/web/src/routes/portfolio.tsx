@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Loader2, LayoutDashboard, Plus, Save, Trash2 } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { isSelfHostWeb, supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { WyckoffLoading } from '@/components/loading'
 import { usePreferences } from '@/lib/preferences'
@@ -67,6 +67,7 @@ interface PortfolioHistoryPayload {
 }
 
 async function portfolioApi(method: 'GET' | 'PUT', portfolio?: Portfolio): Promise<Portfolio> {
+  if (isSelfHostWeb) return requestPortfolio(method, 'selfhost-local', portfolio)
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) throw new Error('登录已失效，请重新登录')
   return requestPortfolio(method, session.access_token, portfolio)
@@ -364,7 +365,8 @@ function ManualInput({
   const addPosition = () => onChange({ ...portfolio, positions: [...portfolio.positions, { code: '', name: null, shares: 0, cost_price: 0, buy_dt: null }] })
   const removePosition = (i: number) => onChange({ ...portfolio, positions: portfolio.positions.filter((_, idx) => idx !== i) })
   const updatePosition = (i: number, patch: Partial<Position>) => onChange({ ...portfolio, positions: portfolio.positions.map((p, idx) => idx === i ? { ...p, ...patch } : p) })
-  const canDiagnose = portfolio.positions.length > 0 && portfolio.positions.every(isValidManualPosition)
+  const allPositionsValid = portfolio.positions.every(isValidManualPosition)
+  const canDiagnose = portfolio.positions.length > 0 && allPositionsValid
 
   return (
     <section className="rounded-lg border border-border">
@@ -377,13 +379,13 @@ function ManualInput({
           {databaseMode && portfolio.total_equity != null && (
             <div className="pb-1 text-sm">
               <div className="text-xs text-muted-foreground">{t('portfolio.totalEquity')}</div>
-              <div className="font-semibold">¥{portfolio.total_equity.toLocaleString()}</div>
+              <div className="font-semibold">${portfolio.total_equity.toLocaleString()}</div>
             </div>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {databaseMode && onSave && (
-            <button type="button" disabled={saving || fullLoading || !canDiagnose} onClick={onSave} className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50">
+            <button type="button" disabled={saving || fullLoading || !allPositionsValid} onClick={onSave} className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50">
               {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
               {saving ? t('portfolio.saving') : t('portfolio.save')}
             </button>
@@ -417,8 +419,8 @@ function ManualPositionRow({ position, onChange, onRemove }: { position: Positio
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
       <input value={String(position.code)} onChange={(e) => onChange({ code: e.target.value })} placeholder={t('portfolio.code')} className={`${cls} w-36`} title={t('portfolio.invalidCode')} />
       <input value={position.name || ''} onChange={(e) => onChange({ name: e.target.value || null })} placeholder={t('portfolio.name')} className={`${cls} w-24`} />
-      <input type="number" min={0} value={position.shares || ''} onChange={(e) => onChange({ shares: Number(e.target.value) || 0 })} placeholder={t('portfolio.shares')} className={`${cls} w-20`} />
-      <input type="number" min={0} step={0.01} value={position.cost_price || ''} onChange={(e) => onChange({ cost_price: Number(e.target.value) || 0 })} placeholder={t('portfolio.costPrice')} className={`${cls} w-24`} />
+      <input type="number" min={0} step="any" value={position.shares || ''} onChange={(e) => onChange({ shares: Number(e.target.value) || 0 })} placeholder={t('portfolio.shares')} className={`${cls} w-20`} />
+      <input type="number" min={0} step="any" value={position.cost_price || ''} onChange={(e) => onChange({ cost_price: Number(e.target.value) || 0 })} placeholder={t('portfolio.costPrice')} className={`${cls} w-24`} />
       <input type="date" value={position.buy_dt || ''} onChange={(e) => onChange({ buy_dt: e.target.value || null })} className={`${cls} w-36`} aria-label={t('portfolio.buyDate')} />
       <button type="button" onClick={onRemove} className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"><Trash2 size={14} /></button>
     </div>
@@ -596,22 +598,22 @@ function PnLTable({ positions, stats }: { positions: PositionPnL[]; stats: FullD
               <td className="px-3 py-2 font-mono">{p.code}</td>
               <td className="px-3 py-2">{p.name}</td>
               <td className="px-3 py-2 text-right">{p.shares.toLocaleString()}</td>
-              <td className="px-3 py-2 text-right">¥{p.cost.toFixed(2)}</td>
-              <td className="px-3 py-2 text-right">¥{p.latest.toFixed(2)}</td>
-              <td className="px-3 py-2 text-right">¥{p.mktVal.toLocaleString()}</td>
+              <td className="px-3 py-2 text-right">${p.cost.toFixed(2)}</td>
+              <td className="px-3 py-2 text-right">${p.latest.toFixed(2)}</td>
+              <td className="px-3 py-2 text-right">${p.mktVal.toLocaleString()}</td>
               <td className={`px-3 py-2 text-right font-medium ${p.pnlPct >= 0 ? 'text-up' : 'text-down'}`}>{formatSignedPercent(p.pnlPct)}</td>
               <td className="px-3 py-2 text-right">{p.weight.toFixed(1)}%</td>
             </tr>
           ))}
           <tr className="border-t-2 border-border bg-muted/20 font-medium">
             <td className="px-3 py-2" colSpan={5}>合计</td>
-            <td className="px-3 py-2 text-right">¥{stats.totalMarket.toLocaleString()}</td>
+            <td className="px-3 py-2 text-right">${stats.totalMarket.toLocaleString()}</td>
             <td className={`px-3 py-2 text-right ${stats.pnlPct >= 0 ? 'text-up' : 'text-down'}`}>{formatSignedPercent(stats.pnlPct)}</td>
             <td className="px-3 py-2 text-right">100%</td>
           </tr>
           <tr className="border-t border-border text-muted-foreground">
             <td className="px-3 py-2" colSpan={5}>现金</td>
-            <td className="px-3 py-2 text-right">¥{stats.freeCash.toLocaleString()}</td>
+            <td className="px-3 py-2 text-right">${stats.freeCash.toLocaleString()}</td>
             <td className="px-3 py-2" />
             <td className="px-3 py-2 text-right">{cashWeight.toFixed(1)}%</td>
           </tr>
@@ -640,7 +642,7 @@ function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number): s
     const csv = recent.map((d) => [d.date, d.close.toFixed(2), Math.round(d.volume)].join(',')).join('\n')
     return [
       `## ${code} ${position.name || code}`,
-      `${shares}股 成本¥${cost.toFixed(2)} 最新¥${latest.toFixed(2)} 浮盈${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}% 仓位占比${weight}%`,
+      `${shares}股/枚 成本$${cost.toFixed(2)} 最新$${latest.toFixed(2)} 浮盈${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}% 仓位占比${weight}%`,
       `MA5=${ma5.toFixed(2)} MA20=${ma20.toFixed(2)} 60日高=${Math.max(...recent.map((d) => d.high)).toFixed(2)} 60日低=${Math.min(...recent.map((d) => d.low)).toFixed(2)}`,
       buildValueDigest(valueSnapshot),
       '```csv\ndate,close,volume', csv, '```',
@@ -654,7 +656,7 @@ function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number): s
   const header = [
     `# 账户概况（capital_scope=account_only）`,
     `以下现金、持仓权重和总资产只代表当前证券账户，不代表用户全部可投资资产。`,
-    `现金 ¥${freeCash.toLocaleString()}（${cashPct.toFixed(1)}%）| 持仓 ${entries.length} 只 | 总成本 ¥${totalCost.toLocaleString()} | 总市值 ¥${totalMarket.toLocaleString()} | 整体盈亏 ${formatSignedPercent(totalPnl)}`,
+    `现金 $${freeCash.toLocaleString()}（${cashPct.toFixed(1)}%）| 持仓 ${entries.length} 只 | 总成本 $${totalCost.toLocaleString()} | 总市值 $${totalMarket.toLocaleString()} | 整体盈亏 ${formatSignedPercent(totalPnl)}`,
   ].join('\n')
 
   return [header, '', ...sections].join('\n\n')
@@ -683,7 +685,7 @@ async function callFullPortfolioLLM(configs: Parameters<typeof streamLLMResponse
   const result = await streamLLMResponseWithFallback(configs, [
     { role: 'system', content: PORTFOLIO_SYSTEM_PROMPT },
     { role: 'user', content: `请对我的完整持仓做整体诊断和资产配置建议。\n\n${prompt}` },
-  ], { temperature: 0.5, maxTokens: 4000, signal, onDelta, onStatus: (status) => onModel?.(status.nextModel || status.model) })
+  ], { temperature: 0.5, signal, onDelta, onStatus: (status) => onModel?.(status.nextModel || status.model) })
   if (!result) throw new Error('模型未返回结果，请重试')
   return result
 }

@@ -26,7 +26,7 @@ export function normalizeBuyDate(value: unknown): unknown {
 const POSITION_SCHEMA = z.object({
   code: z.string().trim().min(1).max(24),
   name: z.string().trim().max(80).nullable(),
-  shares: z.number().int().positive().finite(),
+  shares: z.number().positive().finite(),
   cost_price: z.number().positive().finite(),
   buy_dt: z.preprocess(
     normalizeBuyDate,

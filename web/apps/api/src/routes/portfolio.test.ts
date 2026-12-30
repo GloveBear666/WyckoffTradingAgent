@@ -9,12 +9,12 @@ import {
 } from './portfolio'
 
 describe('portfolio API input', () => {
-  it('accepts a valid US/Crypto user portfolio', () => {
+  it('accepts a valid US/Crypto user portfolio including fractional crypto shares', () => {
     const result = parsePortfolioInput({
       free_cash: 1000,
       positions: [
         { code: 'AAPL', name: 'Apple', shares: 10, cost_price: 200, buy_dt: '2026-07-01' },
-        { code: 'BTCUSDT', name: 'Bitcoin', shares: 1, cost_price: 85000, buy_dt: '2026-07-01' },
+        { code: 'BTCUSDT', name: 'Bitcoin', shares: 0.25, cost_price: 85000, buy_dt: '2026-07-01' },
       ],
     })
 
