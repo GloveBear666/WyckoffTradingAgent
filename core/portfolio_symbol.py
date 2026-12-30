@@ -8,7 +8,9 @@ _CN_RE = re.compile(r"^\d{6}$")
 _HK_RE = re.compile(r"^(\d{1,5})\.HK$")
 _US_BASE_RE = re.compile(r"^[A-Z][A-Z0-9.-]{0,15}$")
 _TV_QUALIFIED_RE = re.compile(r"^[A-Z0-9_]{2,16}:[A-Z0-9._-]{1,24}$")
-_CRYPTO_KNOWN = frozenset({"BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "DOT", "LINK", "LTC", "SUI", "TON"})
+_CRYPTO_KNOWN = frozenset(
+    {"BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "DOT", "LINK", "LTC", "SUI", "TON"}
+)
 
 
 def _is_crypto_token(text: str) -> bool:

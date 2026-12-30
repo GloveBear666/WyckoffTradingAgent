@@ -28,7 +28,9 @@ def security_error(message: str) -> dict:
 def redact_sensitive_text(text: str) -> str:
     if not text:
         return text
-    redacted = SECRET_ASSIGNMENT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(1)}={m.group(3)}***REDACTED***", text)
+    redacted = SECRET_ASSIGNMENT_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2)}{m.group(1)}={m.group(3)}***REDACTED***", text
+    )
     redacted = BEARER_RE.sub("Bearer ***REDACTED***", redacted)
     return COMMON_SECRET_VALUE_RE.sub("***REDACTED***", redacted)
 
