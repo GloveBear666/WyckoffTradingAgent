@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from integrations.public_mcp.contracts import TOOL_BY_NAME, ToolSpec
+from utils.http_security import redact_sensitive_text
 
 logger = logging.getLogger(__name__)
 MAX_INPUT_BYTES = 65_536
@@ -28,6 +29,11 @@ _SECRET_FIELDS = frozenset(
         "client_secret",
         "cookie",
         "set_cookie",
+        "tradingview_session_id",
+        "tradingview_session_id_sign",
+        "tushare_token",
+        "supabase_key",
+        "supabase_service_role_key",
     }
 )
 
@@ -50,6 +56,8 @@ def sanitize(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [sanitize(item) for item in value]
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
     return value
 
 

@@ -77,13 +77,19 @@ def search_context_archives(
     return [meta for _score, meta in scored[: max(1, limit)]]
 
 
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
 def restore_context_archive(ref: str, *, archive_dir: str | Path | None = None) -> list[dict[str, Any]]:
-    match = re.search(r"archive://([^/]+)/([^/#\s]+)", str(ref or ""))
+    match = re.search(r"archive://([^/\s]+)/([^/#\s]+)", str(ref or ""))
     if not match:
         return []
     session_id, compaction_id = match.groups()
-    path = archive_root(archive_dir) / _safe_session_id(session_id) / f"{compaction_id}.jsonl"
-    if not path.exists():
+    if not _SAFE_ID_RE.fullmatch(compaction_id):
+        return []
+    root = archive_root(archive_dir).resolve()
+    path = (root / _safe_session_id(session_id) / f"{compaction_id}.jsonl").resolve()
+    if not path.is_relative_to(root) or not path.exists():
         return []
     return [_json_record(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
@@ -100,7 +106,7 @@ def archive_recall_lines(
 
 
 def _safe_session_id(session_id: str) -> str:
-    clean = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(session_id or "default")).strip("_")
+    clean = re.sub(r"[^A-Za-z0-9_-]+", "_", str(session_id or "default")).strip("_")
     return clean or "default"
 
 

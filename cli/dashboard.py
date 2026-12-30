@@ -245,9 +245,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._html(DASHBOARD_HTML)
 
     def _read_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid Content-Length") from exc
         if length <= 0:
             return {}
+        if length > 1024 * 1024:
+            raise ValueError("request body too large")
         return json.loads(self.rfile.read(length).decode("utf-8"))
 
     def _trusted_request(self, *, allow_page: bool = False) -> bool:
@@ -260,7 +265,7 @@ class _Handler(BaseHTTPRequestHandler):
         if origin and origin not in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}:
             self._json({"error": "cross-origin request blocked"}, 403)
             return False
-        if allow_page and not self.path.startswith("/api/"):
+        if allow_page and not urlparse(self.path).path.startswith("/api/"):
             return True
         if secrets.compare_digest(self.headers.get("X-Wyckoff-Token", ""), _DASHBOARD_TOKEN):
             return True
@@ -323,8 +328,12 @@ class _Handler(BaseHTTPRequestHandler):
                 if not body.get("api_key"):
                     from cli.auth import load_model_configs
 
+                    new_base = str(body.get("base_url") or "").strip().rstrip("/")
                     for m in load_model_configs():
                         if m["id"] == model_id:
+                            old_base = str(m.get("base_url") or "").strip().rstrip("/")
+                            if new_base != old_base:
+                                raise ValueError("修改 base_url 时必须重新输入 api_key")
                             body["api_key"] = m["api_key"]
                             break
                 from cli.auth import save_model_entry
@@ -335,6 +344,15 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": str(e)}, 400)
         elif path.startswith("/api/config/"):
             key = path.split("/")[-1]
+            allowed_keys = {
+                "tradingview_session_id",
+                "tradingview_session_id_sign",
+                "stream_chunk_timeout_seconds",
+                "tool_timeout_seconds",
+            }
+            if key not in allowed_keys:
+                self._json({"ok": False, "error": f"config key not editable: {key}"}, 403)
+                return
             try:
                 body = self._read_body()
                 from cli.auth import TIMEOUT_CONFIG_SPECS, coerce_timeout_config_value, save_config_key

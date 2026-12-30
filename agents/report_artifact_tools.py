@@ -44,6 +44,9 @@ def _user_id(tool_context: Any) -> str:
 
     产物必须按账号隔离 —— 绝不能因为拿不到身份就落回共享的根目录。
     """
+    state = getattr(tool_context, "state", None)
+    if isinstance(state, dict) and state.get("user_id"):
+        return str(state.get("user_id") or "")
     return str(getattr(tool_context, "user_id", "") or "")
 
 

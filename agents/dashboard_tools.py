@@ -42,6 +42,9 @@ _UNSAFE_NAME = re.compile(r"[^0-9A-Za-z一-鿿 _-]+")
 
 def _user_id(tool_context: Any) -> str:
     """同 report_artifact_tools：产物按账号隔离，拿不到身份落 __anon__。"""
+    state = getattr(tool_context, "state", None)
+    if isinstance(state, dict) and state.get("user_id"):
+        return str(state.get("user_id") or "")
     return str(getattr(tool_context, "user_id", "") or "")
 
 

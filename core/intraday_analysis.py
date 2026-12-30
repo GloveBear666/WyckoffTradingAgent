@@ -81,15 +81,8 @@ def _is_minute_grain(df: pd.DataFrame) -> bool:
 
 
 def strip_tail_auction_bars(df: pd.DataFrame, *, market: str = "cn") -> pd.DataFrame:
-    """剔除尾盘集合竞价分钟线（仅对分钟级细粒度K线生效）。
-
-    A 股 14:57-15:00 集合竞价；港股 16:00-16:10 收盘竞价。
-    集合竞价是全天挂单在收盘瞬间一次性撮合，单根"1分钟K线"的成交量会脉冲式
-    放大、价格也可能与前一刻连续竞价出现跳跃，直接计入"尾盘N分钟"类特征
-    （尾盘缩量/放量占比、尾盘涨跌幅）会产生与真实盘口行为无关的假信号。
-    30/60分钟等粗粒度K线本身已横跨集合竞价窗口，整根剔除没有意义，故跳过。
-    """
-    if df.empty or "datetime" not in df.columns or not _is_minute_grain(df):
+    """剔除尾盘集合竞价分钟线（仅对 A 股/港股分钟级细粒度 K 线生效）。"""
+    if market not in {"cn", "hk"} or df.empty or "datetime" not in df.columns or not _is_minute_grain(df):
         return df
     start = _TAIL_AUCTION_START_HK if market == "hk" else _TAIL_AUCTION_START_CN
     minute_of_day = df["datetime"].dt.hour * 60 + df["datetime"].dt.minute
@@ -102,17 +95,20 @@ def ensure_intraday_df(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame()
     out = df.copy()
+    market = str(getattr(df, "attrs", {}).get("market") or "cn").lower()
+    use_cn_tz = market in {"cn", "hk"}
     if "datetime" not in out.columns:
         if "timestamp" in out.columns:
             dt = pd.to_datetime(out["timestamp"], errors="coerce", utc=True)
-            out["datetime"] = dt.dt.tz_convert(CN_TZ)
+            out["datetime"] = dt.dt.tz_convert(CN_TZ) if use_cn_tz else dt
         else:
             return pd.DataFrame()
     out["datetime"] = pd.to_datetime(out["datetime"], errors="coerce")
-    if out["datetime"].dt.tz is None:
-        out["datetime"] = out["datetime"].dt.tz_localize(CN_TZ, nonexistent="shift_forward", ambiguous="NaT")
-    else:
-        out["datetime"] = out["datetime"].dt.tz_convert(CN_TZ)
+    if use_cn_tz:
+        if out["datetime"].dt.tz is None:
+            out["datetime"] = out["datetime"].dt.tz_localize(CN_TZ, nonexistent="shift_forward", ambiguous="NaT")
+        else:
+            out["datetime"] = out["datetime"].dt.tz_convert(CN_TZ)
     for col in ("open", "high", "low", "close", "volume", "amount"):
         if col not in out.columns:
             out[col] = None
@@ -120,7 +116,6 @@ def ensure_intraday_df(df: pd.DataFrame) -> pd.DataFrame:
     out = out.dropna(subset=["datetime", "close"]).sort_values("datetime").reset_index(drop=True)
     if out.empty:
         return out
-    market = getattr(df, "attrs", {}).get("market", "cn")
     out = strip_tail_auction_bars(out, market=market)
     if out["amount"].isna().all():
         out["amount"] = out["close"] * out["volume"].fillna(0.0)

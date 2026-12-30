@@ -1,4 +1,4 @@
-import { apiUrl } from './api-url'
+import { apiUrl, getSelfHostAuthToken, selfHostAuthHeaders } from './api-url'
 
 export type SearchMarket = 'us' | 'crypto'
 
@@ -44,7 +44,10 @@ export async function searchStocks(query: string, limit = 8): Promise<StockSearc
 
   try {
     const params = new URLSearchParams({ q, limit: String(limit) })
-    const resp = await fetch(apiUrl(`/api/market/search?${params}`))
+    const url = apiUrl(`/api/market/search?${params}`)
+    const resp = getSelfHostAuthToken()
+      ? await fetch(url, { headers: selfHostAuthHeaders() })
+      : await fetch(url)
     if (resp.ok) {
       const payload = (await resp.json()) as {
         items?: Array<{

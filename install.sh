@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Wyckoff Trading Agent — 一键安装脚本
-# curl -fsSL https://raw.githubusercontent.com/YoungCan-Wang/Wyckoff-Analysis/main/install.sh | bash
+# Wyckoff Trading Agent — 自托管一键安装脚本
+# curl -fsSL https://raw.githubusercontent.com/GloveBear666/WyckoffTradingAgent/main/install.sh | bash
 
-PACKAGE="youngcan-wyckoff-analysis"
+PACKAGE="git+https://github.com/GloveBear666/WyckoffTradingAgent.git"
 INSTALL_DIR="$HOME/.wyckoff/venv"
 BIN_DIR="$HOME/.local/bin"
 MIN_PYTHON="3.11"
@@ -68,8 +68,8 @@ else
     uv venv --python "$PYTHON" "$INSTALL_DIR"
 fi
 
-info "安装 ${PACKAGE}[browser]..."
-uv pip install --python "$INSTALL_DIR/bin/python" --upgrade "${PACKAGE}[browser]"
+info "安装 ${PACKAGE}..."
+uv pip install --python "$INSTALL_DIR/bin/python" --upgrade "${PACKAGE}"
 info "安装 Playwright Chromium（browser_research）..."
 if ! "$INSTALL_DIR/bin/python" -m playwright install chromium; then
     warn "Chromium 安装失败：浏览器搜索暂不可用，可稍后执行 wyckoff update 重试"

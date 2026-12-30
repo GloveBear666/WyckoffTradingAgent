@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
+import { getSelfHostAuthToken } from '@/lib/api-url'
 import { isSelfHostWeb, supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 
@@ -12,20 +13,22 @@ const SELFHOST_USER = {
   created_at: '2026-01-01T00:00:00.000Z',
 } as unknown as User
 
-const SELFHOST_SESSION = {
-  access_token: 'selfhost-local',
-  refresh_token: '',
-  token_type: 'bearer',
-  expires_in: 86400 * 365,
-  user: SELFHOST_USER,
-} as unknown as Session
+function buildSelfHostSession(): Session {
+  return {
+    access_token: getSelfHostAuthToken() || 'selfhost-local',
+    refresh_token: '',
+    token_type: 'bearer',
+    expires_in: 86400 * 365,
+    user: SELFHOST_USER,
+  } as unknown as Session
+}
 
 export function useSupabaseAuth() {
   const setAuth = useAuthStore((s) => s.setAuth)
 
   useEffect(() => {
     if (isSelfHostWeb) {
-      setAuth(SELFHOST_USER, SELFHOST_SESSION)
+      setAuth(SELFHOST_USER, buildSelfHostSession())
       return
     }
     let active = true

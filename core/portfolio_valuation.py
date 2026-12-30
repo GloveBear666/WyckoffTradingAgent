@@ -22,7 +22,7 @@ def portfolio_currency(code: str) -> str:
     normalized = normalize_portfolio_code(code)
     if normalized.endswith(".HK"):
         return "HKD"
-    if normalized.endswith(".US"):
+    if ":" in normalized or normalized.endswith((".US", ".CRYPTO")) or not normalized.isdigit():
         return "USD"
     return "CNY"
 
@@ -37,7 +37,7 @@ def calculate_portfolio_valuation(
     missing: list[str] = []
     for row in positions:
         code = normalize_portfolio_code(str(row.get("code", "") or ""))
-        shares = int(row.get("shares", 0) or 0)
+        shares = float(row.get("shares", 0) or 0)
         if not code or shares <= 0:
             continue
         price = float(prices.get(code, 0.0) or 0.0)

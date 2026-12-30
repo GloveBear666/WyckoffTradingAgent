@@ -161,6 +161,13 @@ function createWindow () {
   mainWindow.webContents.on('did-fail-load', (_e, code, desc) => {
     console.error(`[renderer] load failed: ${desc} (${code})`)
   })
+  // Prevent dropped HTML files or injected links from navigating the privileged preload window.
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const current = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.getURL() : ''
+    if (current && targetUrl === current) return
+    event.preventDefault()
+  })
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
   attachContextMenu(mainWindow.webContents)
 

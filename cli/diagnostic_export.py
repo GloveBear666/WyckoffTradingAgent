@@ -142,10 +142,12 @@ def _safe_under_home(path: Path, home: Path) -> bool:
 
 def _collect_referenced_files(logs: list[dict[str, Any]]) -> tuple[list[Path], list[Path]]:
     home = wyckoff_home()
+    scratchpad_dir = home / "scratchpad"
+    tool_results_dir = home / "tool-results"
     scratchpads: dict[str, Path] = {}
     tool_results: dict[str, Path] = {}
 
-    def add_path(raw: str, bucket: dict[str, Path]) -> None:
+    def add_path(raw: str, allowed_root: Path, bucket: dict[str, Path]) -> None:
         if not raw:
             return
         path = Path(raw).expanduser()
@@ -153,7 +155,7 @@ def _collect_referenced_files(logs: list[dict[str, Any]]) -> tuple[list[Path], l
             return
         if not path.exists() or not path.is_file():
             return
-        if not _safe_under_home(path, home):
+        if not _safe_under_home(path, allowed_root):
             return
         bucket[str(path.resolve())] = path
 
@@ -161,7 +163,7 @@ def _collect_referenced_files(logs: list[dict[str, Any]]) -> tuple[list[Path], l
         if isinstance(value, dict):
             scratchpad_path = value.get("scratchpad_path")
             if isinstance(scratchpad_path, str):
-                add_path(scratchpad_path, scratchpads)
+                add_path(scratchpad_path, scratchpad_dir, scratchpads)
             for item in value.values():
                 walk(item)
             return
@@ -171,7 +173,7 @@ def _collect_referenced_files(logs: list[dict[str, Any]]) -> tuple[list[Path], l
             return
         if isinstance(value, str):
             for match in _RESULT_REF_RE.finditer(value):
-                add_path(match.group(1), tool_results)
+                add_path(match.group(1), tool_results_dir, tool_results)
 
     for row in logs:
         walk(row)
@@ -222,10 +224,14 @@ def _write_zip(path: Path, payload: dict[str, Any]) -> None:
         events_text = scratchpad_events_jsonl(payload["scratchpads"])
         if events_text:
             zf.writestr("events.jsonl", events_text)
+        from utils.http_security import redact_sensitive_text
+
         for file_path in payload["scratchpads"]:
-            zf.write(file_path, f"scratchpads/{file_path.name}")
+            text = redact_sensitive_text(file_path.read_text(encoding="utf-8", errors="replace"))
+            zf.writestr(f"scratchpads/{file_path.name}", text)
         for file_path in payload["tool_results"]:
-            zf.write(file_path, f"tool-results/{file_path.name}")
+            text = redact_sensitive_text(file_path.read_text(encoding="utf-8", errors="replace"))
+            zf.writestr(f"tool-results/{file_path.name}", text)
         index_text = _filtered_tool_result_index(payload["tool_results"])
         if index_text:
             zf.writestr("tool-results/index.jsonl", index_text)

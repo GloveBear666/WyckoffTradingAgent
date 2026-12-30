@@ -130,6 +130,7 @@ jobs:
           tests/cli/test_gemini_provider.py
           tests/cli/test_muse_provider.py
           tests/integrations/test_tradingview_data_source.py
+          tests/test_selfhost_security_regressions.py
 
   web-and-api:
     runs-on: ubuntu-latest

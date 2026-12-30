@@ -1,7 +1,12 @@
 'use strict'
 
-const LATEST_URL = String(process.env.WYCKOFF_UPDATE_URL || '').trim()
-const RELEASE_PREFIX = String(process.env.WYCKOFF_RELEASE_PREFIX || '').trim()
+function currentLatestUrl () {
+  return String(process.env.WYCKOFF_UPDATE_URL || '').trim()
+}
+
+function currentReleasePrefix () {
+  return String(process.env.WYCKOFF_RELEASE_PREFIX || '').trim()
+}
 
 function versionParts (value) {
   if (!/^\d+\.\d+\.\d+$/.test(String(value || ''))) return null
@@ -18,21 +23,23 @@ function isNewerVersion (latest, current) {
   return false
 }
 
-function isAllowedReleaseUrl (value) {
+function isAllowedReleaseUrl (value, releasePrefix = currentReleasePrefix()) {
+  if (!releasePrefix || !releasePrefix.startsWith('/')) return false
   try {
     const url = new URL(String(value || ''))
-    return url.protocol === 'https:' && url.hostname === 'github.com' && url.pathname.startsWith(RELEASE_PREFIX)
+    return url.protocol === 'https:' && url.hostname === 'github.com' && url.pathname.startsWith(releasePrefix)
   } catch {
     return false
   }
 }
 
 async function checkForDesktopUpdate (fetchImpl, currentVersion) {
-  if (!LATEST_URL) {
+  const latestUrl = currentLatestUrl()
+  if (!latestUrl) {
     return { ok: true, currentVersion, latestVersion: currentVersion, updateAvailable: false, releaseUrl: '' }
   }
   try {
-    const response = await fetchImpl(LATEST_URL)
+    const response = await fetchImpl(latestUrl)
     if (!response.ok) return { ok: false, currentVersion }
     const manifest = await response.json()
     const latestVersion = String(manifest.version || '')

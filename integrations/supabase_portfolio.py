@@ -365,12 +365,9 @@ def refresh_portfolio_total_equity(
             return EquityRefreshResult(False, None, f"未找到组合 {portfolio_id}")
         positions = list(state.get("positions") or [])
         if positions:
-            api_key = portfolio_tickflow_key(portfolio_id, client)
-            if not api_key:
-                return EquityRefreshResult(False, None, "未配置 TickFlow API Key")
-            prices, rates = load_portfolio_marks(positions, api_key)
+            prices, rates = load_portfolio_marks(positions)
         else:
-            prices, rates = {}, {"CNY": 1.0}
+            prices, rates = {}, {"USD": 1.0, "CNY": 1.0}
         valuation = calculate_portfolio_valuation(float(state.get("free_cash", 0.0) or 0.0), positions, prices, rates)
         payload = {"total_equity": valuation.total_equity, "updated_at": datetime.now(UTC).isoformat()}
         client.table(TABLE_PORTFOLIOS).update(payload).eq("portfolio_id", portfolio_id).execute()

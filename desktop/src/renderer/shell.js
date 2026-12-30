@@ -203,6 +203,9 @@ const pane = new window.WyckoffTabs.TabPane('tabs', 'pane-body', {
     window.dispatchEvent(new CustomEvent('wyckoff:artifacts', { detail: { count } }))
   }
 })
+window.addEventListener('wyckoff:account-changed', () => {
+  if (typeof pane.closeAll === 'function') pane.closeAll()
+})
 
 const openReport = (title, source, meta) =>
   pane.open({

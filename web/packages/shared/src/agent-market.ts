@@ -1,3 +1,5 @@
+import { fetchTradingViewFundamentals } from './tradingview'
+
 export interface FundamentalMetric {
   symbol?: string
   period_end?: string
@@ -100,6 +102,12 @@ export async function fetchValueSnapshotWithFetch(
   }
   const symbol = normalizePortfolioCode(code) || code.trim().toUpperCase()
   try {
+    if (typeof globalThis === 'undefined' || !('window' in globalThis)) {
+      const raw = await fetchTradingViewFundamentals(symbol, fetcher as typeof globalThis.fetch)
+      const metrics = raw ? normalizeFinancialRecord(raw, symbol) : null
+      if (metrics) return { symbol, source: 'tradingview', metrics, fetched_at }
+      return { symbol, source: 'none', metrics: null, reason: 'not-found', fetched_at }
+    }
     const resp = await fetcher(`/api/market/fundamentals?symbol=${encodeURIComponent(symbol)}`)
     if (resp.ok) {
       const payload = (await resp.json()) as Record<string, unknown>

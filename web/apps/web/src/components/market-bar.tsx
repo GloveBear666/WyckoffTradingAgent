@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiUrl } from '@/lib/api-url'
+import { apiFetch } from '@/lib/api-url'
 import { formatSignedPercent } from '@/lib/format'
 
 interface BenchmarkQuote {
@@ -26,7 +26,7 @@ const SHORT_LABELS: Record<string, string> = {
 }
 
 async function fetchOverview(): Promise<MarketOverviewResponse | null> {
-  const resp = await fetch(apiUrl('/api/market/overview')).catch(() => null)
+  const resp = await apiFetch('/api/market/overview').catch(() => null)
   if (!resp?.ok) return null
   const data = (await resp.json().catch(() => null)) as MarketOverviewResponse | null
   return data && Array.isArray(data.benchmarks) && data.benchmarks.length > 0 ? data : null

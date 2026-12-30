@@ -14,19 +14,11 @@ RUN pnpm --filter @wyckoff/web build && pnpm --filter @wyckoff/api run build:sel
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=web-builder /app/web/apps/web/dist /app/web/apps/web/dist
 COPY --from=web-builder /app/web/apps/api/dist/selfhost.mjs /app/web/apps/api/dist/selfhost.mjs
-COPY pyproject.toml ./
-COPY agents/ ./agents/
-COPY cli/ ./cli/
-COPY core/ ./core/
-COPY integrations/ ./integrations/
-COPY tools/ ./tools/
-COPY utils/ ./utils/
-COPY mcp_server.py ./
-RUN mkdir -p /app/data/selfhost
+RUN mkdir -p /app/data/selfhost && chown -R node:node /app/data/selfhost
 
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
@@ -35,5 +27,6 @@ ENV SELFHOST_MODE=true
 ENV SELFHOST_DATA_DIR=/app/data/selfhost
 ENV WEB_DIST_DIR=/app/web/apps/web/dist
 
+USER node
 EXPOSE 8787
 CMD ["node", "/app/web/apps/api/dist/selfhost.mjs"]

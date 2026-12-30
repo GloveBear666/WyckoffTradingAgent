@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { Loader2, Play } from 'lucide-react'
+import { apiFetch } from '@/lib/api-url'
 import { useAuthStore } from '@/stores/auth'
 import { loadLLMConfig, loadLLMConfigCandidates } from '@/lib/chat-agent'
 import { streamLLMResponseWithFallback, type LLMStreamStatus } from '@/lib/llm-stream'
@@ -180,7 +181,7 @@ function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dis
       const [stockInfoResult, klineData, valueSnapshot] = await Promise.all([
         fetchStockName(resolved.code),
         fetchKlineWithQuality(resolved.code, dataKeys, userId),
-        fetchValueSnapshotWithFetch(globalThis.fetch, resolved.code, dataKeys).catch((): ValueSnapshot => ({ symbol: resolved.code, source: 'none', metrics: null, reason: 'not-found' })),
+        fetchValueSnapshotWithFetch((u, init) => apiFetch(u as `/api/${string}`, init), resolved.code, dataKeys).catch((): ValueSnapshot => ({ symbol: resolved.code, source: 'none', metrics: null, reason: 'not-found' })),
       ])
       if (klineData.data.length === 0) throw new Error(t('analysis.noKlineData'))
       const name = resolved.stock?.name || stockInfoResult.data?.name || resolved.code

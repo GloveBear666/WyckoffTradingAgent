@@ -8,7 +8,13 @@ import { MarketBar } from '@/components/market-bar'
 import { usePreferences, type Locale } from '@/lib/preferences'
 import { useSupabaseAuth } from '@/lib/auth-session'
 
-const navGroups = APP_NAV_GROUPS
+const SELFHOST_HIDDEN_ROUTES = new Set(['/shadow', '/tracking', '/attribution'])
+const navGroups = isSelfHostWeb
+  ? APP_NAV_GROUPS.map((group) => ({
+      ...group,
+      items: group.items.filter((item) => !SELFHOST_HIDDEN_ROUTES.has(item.to)),
+    }))
+  : APP_NAV_GROUPS
 const APP_SIDEBAR_STORAGE_KEY = 'wyckoff:app-sidebar-collapsed-v1'
 
 function PreferenceControls({ collapsed = false }: { collapsed?: boolean }) {

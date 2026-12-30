@@ -183,7 +183,7 @@ export function buildKlineDigest(data: KlineRow[]): string {
 
   const recent5 = slice(5)
   lines.push('近5日走势: ' + recent5.map(d => {
-    const chg = ((d.close - d.open) / d.open * 100).toFixed(1)
+    const chg = (d.open > 0 ? ((d.close - d.open) / d.open) * 100 : 0).toFixed(1)
     return `${d.date.slice(5)} ${Number(chg) >= 0 ? '+' : ''}${chg}%`
   }).join(' → '))
 
@@ -299,14 +299,17 @@ function numberFrom(row: RawMarketWatchQuote | undefined, keys: string[]): numbe
 export async function fetchKlineForAgentWithQuality(
   _deps: ToolDeps,
   code: string,
-  _keys: { tradingviewSessionId?: string | null; tradingviewSessionSign?: string | null } = {},
+  keys: { tradingviewSessionId?: string | null; tradingviewSessionSign?: string | null } = {},
   _userId = '',
 ): Promise<{ rows: KlineRow[]; quality: KlineDataQuality }> {
   if (isCnSymbol(code)) {
     return { rows: [], quality: buildKlineDataQuality('none', 320, []) }
   }
   try {
-    const bars = await fetchTradingViewBars({ symbol: code, interval: '1D', bars: 320 })
+    const auth = keys.tradingviewSessionId
+      ? { sessionId: keys.tradingviewSessionId || undefined, sessionIdSign: keys.tradingviewSessionSign || undefined }
+      : undefined
+    const bars = await fetchTradingViewBars({ symbol: code, interval: '1D', bars: 320, auth })
     const rows: KlineRow[] = bars.map((b) => ({
       date: b.date,
       open: b.open,
@@ -458,7 +461,7 @@ const MARKET_INDEXES: Record<MarketIndexKey, { code: string; name: string }> = {
 
 export async function execMarketHistory(
   deps: ToolDeps,
-  _userId: string,
+  userId: string,
   model: unknown,
   days = 100,
   index: MarketIndexKey = 'spy',
@@ -466,7 +469,11 @@ export async function execMarketHistory(
   const requestedDays = Math.min(Math.max(Math.trunc(days) || 100, 1), 250)
   const fetchDays = Math.max(requestedDays, 20)
   const target = MARKET_INDEXES[index] || MARKET_INDEXES.spy
-  const bars = await fetchTradingViewBars({ symbol: target.code, interval: '1D', bars: fetchDays })
+  const keys = await fetchUserDataKeys(deps, userId).catch(() => ({ tradingviewSessionId: null, tradingviewSessionSign: null }))
+  const auth = keys.tradingviewSessionId
+    ? { sessionId: keys.tradingviewSessionId, sessionIdSign: keys.tradingviewSessionSign || undefined }
+    : undefined
+  const bars = await fetchTradingViewBars({ symbol: target.code, interval: '1D', bars: fetchDays, auth })
   const rows: KlineRow[] = bars.map((b) => ({
     date: b.date, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume,
   }))
@@ -938,7 +945,7 @@ export async function execExecutePortfolioUpdate(
   const portfolioId = `USER_LIVE:${userId}`
   const normalized = normalizePortfolioCode(code)
   if (!normalized || !isSupportedPortfolioCode(normalized)) {
-    return '执行失败：无效股票代码（A股6位 / 港股00700.HK / 美股AAPL.US）'
+    return '执行失败：无效标的代码（仅支持美股 AAPL / NVDA 或加密货币 BTCUSDT / ETHUSDT）'
   }
 
   if (action === 'delete') {
@@ -965,7 +972,7 @@ export async function execExecutePortfolioUpdate(
     }
     const record = buildPortfolioWriteRecord(portfolioId, normalized, action, name, shares, cost_price, stop_loss, buyDate)
     const error = await savePortfolioPosition(deps, portfolioId, normalized, action, record)
-    const currency = normalized.endsWith('.HK') ? 'HK$' : normalized.endsWith('.US') ? '$' : '¥'
+    const currency = normalized.endsWith('.HK') ? 'HK$' : '$'
     if (error) return `执行失败: ${error}`
     const valuation = await refreshPortfolioTotalEquity(deps, userId)
     return `✅ 已${action === 'add' ? '新增' : '更新'} ${normalized} ${name} ${shares}股 @${currency}${cost_price}${stop_loss ? ` 止损${currency}${stop_loss}` : ''}；${valuation.message}`
@@ -1448,12 +1455,16 @@ function formatStrategyPolicyDigest(policy: ScreenStrategyPolicy | null): string
   return lines.join('\n')
 }
 
-export async function execIntradayAnalysis(_deps: ToolDeps, _userId: string, code: string): Promise<string> {
+export async function execIntradayAnalysis(deps: ToolDeps, userId: string, code: string): Promise<string> {
   if (isCnSymbol(code)) return `当前系统仅支持美股与加密货币，不支持标的：${code}`
+  const keys = await fetchUserDataKeys(deps, userId).catch(() => ({ tradingviewSessionId: null, tradingviewSessionSign: null }))
+  const auth = keys.tradingviewSessionId
+    ? { sessionId: keys.tradingviewSessionId, sessionIdSign: keys.tradingviewSessionSign || undefined }
+    : undefined
   const periods = ['1m', '5m', '15m'] as const
   const results = await Promise.all(periods.map(async (period) => {
     try {
-      const bars = await fetchTradingViewBars({ symbol: code, interval: period, bars: period === '1m' ? 300 : 100 })
+      const bars = await fetchTradingViewBars({ symbol: code, interval: period, bars: period === '1m' ? 300 : 100, auth })
       return bars.map((b): KlineRow => ({
         date: b.date, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume,
       }))

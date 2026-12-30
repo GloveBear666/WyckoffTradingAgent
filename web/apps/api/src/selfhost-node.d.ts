@@ -19,6 +19,9 @@ declare module 'node:http' {
     headers: Record<string, string | string[] | undefined>
   }
   export interface ServerResponse {
+    headersSent: boolean
+    writableEnded: boolean
+    on(event: string, listener: (...args: unknown[]) => void): this
     writeHead(statusCode: number, headers?: Record<string, string | string[]>): this
     write(chunk: Uint8Array | string): boolean
     end(chunk?: Uint8Array | string): this
@@ -55,12 +58,16 @@ declare module 'node:fs/promises' {
     options?: { encoding?: string; mode?: number },
   ): Promise<void>
   export function rename(oldPath: string, newPath: string): Promise<void>
+  export function copyFile(src: string, dest: string): Promise<void>
+  export function unlink(path: string): Promise<void>
   const fsPromisesDefault: {
     stat: typeof stat
     readFile: typeof readFile
     mkdir: typeof mkdir
     writeFile: typeof writeFile
     rename: typeof rename
+    copyFile: typeof copyFile
+    unlink: typeof unlink
   }
   export default fsPromisesDefault
 }

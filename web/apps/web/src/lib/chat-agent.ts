@@ -11,7 +11,7 @@ import {
   type Provider,
   type ReasoningEffort,
 } from '@wyckoff/shared'
-import { apiUrl } from './api-url'
+import { apiFetch } from './api-url'
 import { isSelfHostWeb } from './supabase'
 
 export interface LLMConfig {
@@ -248,7 +248,7 @@ export async function loadLLMConfig(userId: string): Promise<LLMConfig | null> {
 export async function loadLLMConfigCandidates(userId: string): Promise<LLMConfig[]> {
   let settings: UserSettingsRow | null = null
   if (isSelfHostWeb) {
-    const resp = await fetch(apiUrl('/api/settings')).catch(() => null)
+    const resp = await apiFetch('/api/settings').catch(() => null)
     if (resp?.ok) settings = (await resp.json().catch(() => null)) as UserSettingsRow | null
   } else {
     const { data } = await supabase

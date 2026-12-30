@@ -87,7 +87,10 @@ def _version_sort_key(value: str) -> tuple[int, ...]:
 
 
 def _check_update_async() -> None:
-    """后台检查 PyPI 最新版本，有新版则打印提示。"""
+    """自托管分支不自动连上游 PyPI 检查更新；仅在显式配置 WYCKOFF_UPDATE_PACKAGE 时启用。"""
+    pkg = os.getenv("WYCKOFF_UPDATE_PACKAGE", "").strip()
+    if not pkg:
+        return
     import threading
 
     def _check():
@@ -97,7 +100,7 @@ def _check_update_async() -> None:
             local_ver = _get_version()
             if local_ver == "dev":
                 return
-            url = "https://pypi.org/pypi/youngcan-wyckoff-analysis/json"
+            url = f"https://pypi.org/pypi/{pkg}/json"
             req = urllib.request.Request(url, headers={"Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=5) as resp:
                 data = json.loads(resp.read())
@@ -139,16 +142,22 @@ def _set_terminal_title(title: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-_PACKAGE_WITH_BROWSER = "youngcan-wyckoff-analysis[browser]"
+_SELFHOST_GIT_REPO = "git+https://github.com/GloveBear666/WyckoffTradingAgent.git"
+
+
+def _upgrade_package_target() -> str:
+    custom = os.getenv("WYCKOFF_UPDATE_PACKAGE", "").strip()
+    return f"{custom}[browser]" if custom else _SELFHOST_GIT_REPO
 
 
 def _upgrade_package_cmd() -> list[str]:
     import shutil
 
+    target = _upgrade_package_target()
     uv = shutil.which("uv")
     if uv:
-        return [uv, "pip", "install", "--python", sys.executable, "--upgrade", _PACKAGE_WITH_BROWSER]
-    return [sys.executable, "-m", "pip", "install", "--upgrade", _PACKAGE_WITH_BROWSER]
+        return [uv, "pip", "install", "--python", sys.executable, "--upgrade", target]
+    return [sys.executable, "-m", "pip", "install", "--upgrade", target]
 
 
 def _ensure_playwright_chromium() -> None:
@@ -157,7 +166,8 @@ def _ensure_playwright_chromium() -> None:
 
 
 def _cmd_update(_args):
-    print(f"正在升级 {_PACKAGE_WITH_BROWSER} ...")
+    target = _upgrade_package_target()
+    print(f"正在从自托管源升级 {target} ...")
     print(f"  目标解释器: {sys.executable}")
     try:
         subprocess.check_call(_upgrade_package_cmd())

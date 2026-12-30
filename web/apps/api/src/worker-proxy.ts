@@ -2,6 +2,7 @@ export const DEFAULT_WORKER_ORIGIN = ''
 
 export const WORKER_PROXY_PREFIXES = [
   '/api/chat',
+  '/api/market',
   '/api/settings',
   '/api/portfolio',
   '/api/shadow-ledger',

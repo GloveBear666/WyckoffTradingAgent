@@ -1321,11 +1321,18 @@ def search_memory_fts(query: str, limit: int = 10) -> list[dict]:
 
 def _memory_codes(row: dict) -> set[str]:
     raw = str(row.get("codes", "") or "")
-    return {part.strip() for part in raw.split(",") if len(part.strip()) == 6 and part.strip().isdigit()}
+    out: set[str] = set()
+    for part in raw.split(","):
+        token = part.strip().upper()
+        if not token or len(token) > 24:
+            continue
+        if (len(token) == 6 and token.isdigit()) or any(ch.isalpha() for ch in token):
+            out.add(token)
+    return out
 
 
 def _scope_memory_results(candidates: dict[int, dict], codes: list[str] | None) -> dict[int, dict]:
-    current_codes = set(codes or [])
+    current_codes = {str(c).strip().upper() for c in (codes or []) if str(c).strip()}
     scoped: dict[int, dict] = {}
     for mid, row in candidates.items():
         mem_codes = _memory_codes(row)

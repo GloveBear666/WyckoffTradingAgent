@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Loader2, LayoutDashboard, Plus, Save, Trash2 } from 'lucide-react'
+import { apiFetch, getSelfHostAuthToken } from '@/lib/api-url'
 import { isSelfHostWeb, supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { WyckoffLoading } from '@/components/loading'
@@ -67,7 +68,7 @@ interface PortfolioHistoryPayload {
 }
 
 async function portfolioApi(method: 'GET' | 'PUT', portfolio?: Portfolio): Promise<Portfolio> {
-  if (isSelfHostWeb) return requestPortfolio(method, 'selfhost-local', portfolio)
+  if (isSelfHostWeb) return requestPortfolio(method, getSelfHostAuthToken() || 'selfhost-local', portfolio)
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) throw new Error('登录已失效，请重新登录')
   return requestPortfolio(method, session.access_token, portfolio)
@@ -301,7 +302,7 @@ async function fetchAllPositionKlines(positions: Position[], keys: Awaited<Retur
         const code = normalizePortfolioCode(p.code) || normalizeCode(p.code)
         const [kline, valueSnapshot] = await Promise.all([
           fetchKlineViaTradingView(code),
-          fetchValueSnapshotWithFetch(globalThis.fetch, code, keys).catch((): ValueSnapshot => ({ symbol: code, source: 'none', metrics: null, reason: 'not-found' })),
+          fetchValueSnapshotWithFetch((u, init) => apiFetch(u as `/api/${string}`, init), code, keys).catch((): ValueSnapshot => ({ symbol: code, source: 'none', metrics: null, reason: 'not-found' })),
         ])
         if (kline.length > 0) entries.push({ position: positions[i]!, kline, valueSnapshot })
         else errors.push(code)
@@ -320,6 +321,7 @@ async function fetchAllPositionKlines(positions: Position[], keys: Awaited<Retur
 function buildDiagnosisResult(entries: PositionEntry[], report: string, freeCash: number): FullDiagnosisResult {
   const totalCost = entries.reduce((s, e) => s + Number(e.position.shares || 0) * Number(e.position.cost_price || 0), 0)
   const totalMarket = entries.reduce((s, e) => s + Number(e.position.shares || 0) * (e.kline[e.kline.length - 1]?.close || 0), 0)
+  const totalAssets = totalMarket + freeCash
   const positions: PositionPnL[] = entries.map((e) => {
     const shares = Number(e.position.shares || 0)
     const cost = Number(e.position.cost_price || 0)
@@ -330,7 +332,7 @@ function buildDiagnosisResult(entries: PositionEntry[], report: string, freeCash
       code: normalizeCode(e.position.code), name: e.position.name || normalizeCode(e.position.code),
       shares, cost, latest, costVal, mktVal,
       pnlPct: costVal > 0 ? ((mktVal - costVal) / costVal) * 100 : 0,
-      weight: totalMarket > 0 ? (mktVal / totalMarket) * 100 : 0,
+      weight: totalAssets > 0 ? (mktVal / totalAssets) * 100 : 0,
     }
   })
   const values: PortfolioValueRow[] = entries.map((e) => {
@@ -606,10 +608,10 @@ function PnLTable({ positions, stats }: { positions: PositionPnL[]; stats: FullD
             </tr>
           ))}
           <tr className="border-t-2 border-border bg-muted/20 font-medium">
-            <td className="px-3 py-2" colSpan={5}>合计</td>
+            <td className="px-3 py-2" colSpan={5}>持仓合计</td>
             <td className="px-3 py-2 text-right">${stats.totalMarket.toLocaleString()}</td>
             <td className={`px-3 py-2 text-right ${stats.pnlPct >= 0 ? 'text-up' : 'text-down'}`}>{formatSignedPercent(stats.pnlPct)}</td>
-            <td className="px-3 py-2 text-right">100%</td>
+            <td className="px-3 py-2 text-right">{(totalAssets > 0 ? (stats.totalMarket / totalAssets) * 100 : 0).toFixed(1)}%</td>
           </tr>
           <tr className="border-t border-border text-muted-foreground">
             <td className="px-3 py-2" colSpan={5}>现金</td>
@@ -635,7 +637,7 @@ function buildFullPortfolioPrompt(entries: PositionEntry[], freeCash: number): s
     const costVal = shares * cost
     const mktVal = shares * latest
     const pnlPct = costVal > 0 ? ((mktVal - costVal) / costVal) * 100 : 0
-    const weight = totalCost > 0 ? ((costVal / totalCost) * 100).toFixed(1) : '0'
+    const weight = totalMarket > 0 ? ((mktVal / totalMarket) * 100).toFixed(1) : '0'
     const recent = kline.slice(-60)
     const ma5 = avg(kline.slice(-5).map((d) => d.close))
     const ma20 = avg(kline.slice(-20).map((d) => d.close))

@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/api-url'
 import { matchesSelectedQuery } from '@/components/stock-search-box'
 import { resolveStockQuery, type StockSearchResult } from '@/lib/market-search'
 
@@ -82,11 +83,12 @@ export function tradingViewSymbol(raw: string): string | null {
   return /^[A-Z][A-Z0-9.-]{0,15}$/.test(ticker) ? `NASDAQ:${ticker}` : null
 }
 
-export async function fetchPublicDailyBars(code: string, fetcher: typeof fetch = globalThis.fetch): Promise<FibBar[]> {
+export async function fetchPublicDailyBars(code: string, fetcher?: typeof fetch): Promise<FibBar[]> {
   const tvSym = tradingViewSymbol(code)
   if (!tvSym) return []
   const params = new URLSearchParams({ symbol: tvSym, interval: '1D', bars: String(FIB_HISTORY_BARS) })
-  const resp = await fetcher(`/api/market/klines?${params}`)
+  const path = `/api/market/klines?${params}` as `/api/${string}`
+  const resp = fetcher ? await fetcher(path) : await apiFetch(path)
   if (!resp.ok) throw new Error(`tradingview kline ${resp.status}`)
   const payload = (await resp.json()) as { data?: FibBar[] }
   return Array.isArray(payload.data) ? payload.data.filter((b) => b.date && b.close > 0) : []
@@ -152,7 +154,7 @@ export async function buildFibChartView(
   raw: string,
   selected: StockSearchResult | null,
   preset: FibPreset = 'd120',
-  fetcher: typeof fetch = globalThis.fetch,
+  fetcher?: typeof fetch,
   now = new Date(),
 ): Promise<FibChartResult> {
   const target = await resolveFibTarget(raw, selected)

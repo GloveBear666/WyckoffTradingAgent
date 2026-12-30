@@ -319,7 +319,7 @@ async function loadPage(page){
   }catch(e){c.innerHTML=`<div class="empty">Error: ${escHtml(e?.message||String(e))}</div>`}
 }
 
-function escHtml(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML}
+function escHtml(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 function escJsArg(s){return escHtml(JSON.stringify(s==null?'':String(s)))}
 
 // ═══ Overview ═══
@@ -509,7 +509,7 @@ async function renderBgTaskDetail(c,taskId){
   if(!row||!row.task_id){c.innerHTML=`<div class="empty">${t('no_data')}</div>`;return}
   const payload=row.result!==undefined?JSON.stringify(row.result,null,2):(row.result_json||'');
   c.innerHTML=`<div style="margin-bottom:12px"><span style="cursor:pointer;color:var(--accent)" onclick="backToBgTasks()">&larr; ${t('bg_back')}</span><span style="margin-left:12px;color:var(--text-dim)">${escHtml(row.task_id)}</span></div>
-    <div class="card fade-in"><div class="card-title">${escHtml(row.tool_name||'')} · ${escHtml(row.status||'')} · ${localTime(row.created_at)}</div>
+    <div class="card fade-in"><div class="card-title">${escHtml(row.tool_name||'')} · ${escHtml(row.status||'')} · ${escHtml(localTime(row.created_at))}</div>
     <div style="font-size:11px;color:var(--text-dim);margin-bottom:10px">${t('bg_session')}: ${escHtml(row.session_id||'')}</div>
     <pre style="font-size:11px;line-height:1.6;color:var(--text);white-space:pre-wrap;word-break:break-all;max-height:calc(100vh - 210px);overflow-y:auto">${escHtml(payload)}</pre></div>`}
 
@@ -560,7 +560,7 @@ function proRenderContent(content){
     if(b.type==='text'||b.type==='input_text'||b.type==='output_text'){const t=b.text||'';return t.trim()?`<div style="white-space:pre-wrap;word-break:break-word;margin-top:6px">${escHtml(t)}</div>`:'';}
     if(b.type==='thinking'){const t=b.thinking||b.text||'';return t.trim()?`<div style="margin-top:6px"><span class="pro-thinking-label">thinking</span><pre class="pro-pre" style="max-height:200px">${escHtml(t)}</pre></div>`:'';}
     if(b.type==='tool_use')return `<div style="margin-top:6px"><span class="pro-tool-label">${escHtml(b.name||'tool_use')}</span><pre class="pro-pre" style="max-height:200px">${escHtml(JSON.stringify(b.input||{},null,2))}</pre></div>`;
-    if(b.type==='tool_result'){const rc=typeof b.content==='string'?b.content:JSON.stringify(b.content,null,2);return `<div style="margin-top:6px"><span class="pro-tool-label">result${b.tool_use_id?' ('+b.tool_use_id.slice(0,8)+')':''}</span><pre class="pro-pre" style="max-height:200px">${escHtml(rc)}</pre></div>`;}
+    if(b.type==='tool_result'){const rc=typeof b.content==='string'?b.content:JSON.stringify(b.content,null,2);return `<div style="margin-top:6px"><span class="pro-tool-label">result${b.tool_use_id?' ('+escHtml(String(b.tool_use_id).slice(0,8))+')':''}</span><pre class="pro-pre" style="max-height:200px">${escHtml(rc)}</pre></div>`;}
     return `<pre class="pro-pre">${escHtml(JSON.stringify(b,null,2))}</pre>`;
   }).join('');
 }
@@ -586,7 +586,7 @@ function proRenderTools(tools){
     let paramsHtml='';
     if(keys.length){paramsHtml=keys.map(k=>{
       const p=props[k],type=p.type||'';
-      return `<div class="pro-param"><span class="pro-pname">${escHtml(k)}</span>${type?`<span class="pro-ptype">${type}</span>`:''}${required.has(k)?'<span style="color:var(--red);font-size:9px;margin-left:4px">*</span>':''}${p.description?`<div style="color:var(--text-dim);margin-top:2px">${escHtml(p.description.slice(0,120))}</div>`:''}</div>`;
+      return `<div class="pro-param"><span class="pro-pname">${escHtml(k)}</span>${type?`<span class="pro-ptype">${escHtml(type)}</span>`:''}${required.has(k)?'<span style="color:var(--red);font-size:9px;margin-left:4px">*</span>':''}${p.description?`<div style="color:var(--text-dim);margin-top:2px">${escHtml(p.description.slice(0,120))}</div>`:''}</div>`;
     }).join('');}
     return `<div class="pro-tool-block"><div class="pro-tool-block-hd" onclick="const bd=this.nextElementSibling;bd.classList.toggle('open')"><span class="tb-name">${escHtml(name)}</span><span class="tb-desc">${escHtml(desc)}</span></div><div class="pro-tool-block-bd">${paramsHtml||'<span style="color:var(--text-dim)">No parameters</span>'}</div></div>`;
   }).join('');
@@ -603,7 +603,7 @@ function proRenderTimeline(rd){
       <div style="flex:1;height:5px;background:var(--bg2);border-radius:3px;overflow:hidden"><div style="width:${bar}%;height:100%;background:var(--accent);border-radius:3px"></div></div>
       <span style="font-size:10px;min-width:55px;text-align:right;color:var(--text)">${tok.toLocaleString()}</span>
       <span style="font-size:10px;min-width:35px;text-align:right;color:var(--text-dim)">${r.duration||0}s</span>
-      ${r.has_tool_calls?`<span class="pill pill-blue" style="font-size:9px">${(r.tool_names||[]).join(',')}</span>`:''}
+      ${r.has_tool_calls?`<span class="pill pill-blue" style="font-size:9px">${escHtml((r.tool_names||[]).join(','))}</span>`:''}
     </div>`;
   }).join('');
 }
@@ -628,13 +628,13 @@ async function renderChatLog(c){
     const firstMsg=(s.first_user_msg||'').slice(0,60)+(s.first_user_msg&&s.first_user_msg.length>60?'...':'');
     const tokens=((s.total_tokens_in||0)+(s.total_tokens_out||0)).toLocaleString();
     const traceCount=Math.ceil((s.msg_count||0)/2);
-    return `<tr style="cursor:pointer" onclick="viewSession('${s.session_id}')"><td style="white-space:nowrap">${localTime(s.started_at)}</td><td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)">${escHtml(firstMsg)||'<span style="color:var(--text-dim)">—</span>'}</td><td>${traceCount}</td><td><span class="pill pill-token">${tokens}</span></td><td>${s.model?`<span class="pill pill-model">${escHtml(s.model)}</span>`:'<span class="pill pill-dim">—</span>'}</td><td>${hasErr}</td><td><button class="btn-del" onclick="event.stopPropagation();delSession('${s.session_id}')">${t('del')}</button></td></tr>`}).join('')}</tbody></table></div></div>`}
+    return `<tr style="cursor:pointer" onclick="viewSession(${escJsArg(s.session_id)})"><td style="white-space:nowrap">${escHtml(localTime(s.started_at))}</td><td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)">${escHtml(firstMsg)||'<span style="color:var(--text-dim)">—</span>'}</td><td>${traceCount}</td><td><span class="pill pill-token">${tokens}</span></td><td>${s.model?`<span class="pill pill-model">${escHtml(s.model)}</span>`:'<span class="pill pill-dim">—</span>'}</td><td>${hasErr}</td><td><button class="btn-del" onclick="event.stopPropagation();delSession(${escJsArg(s.session_id)})">${t('del')}</button></td></tr>`}).join('')}</tbody></table></div></div>`}
 window.viewSession=function(sid){_chatSessionId=sid;_chatSelectedIdx=0;loadPage('chatlog')};
 window.backToSessions=function(){_chatSessionId=null;loadPage('chatlog')};
-window.delSession=async function(sid){if(!confirm(t('confirm_del_session')+sid+'?'))return;await fetch('/api/chat-sessions/'+sid,{method:'DELETE'});_chatSessionId=null;loadPage('chatlog')};
+window.delSession=async function(sid){if(!confirm(t('confirm_del_session')+sid+'?'))return;await fetch('/api/chat-sessions/'+encodeURIComponent(sid),{method:'DELETE'});_chatSessionId=null;loadPage('chatlog')};
 window.selectTrace=function(idx){_chatSelectedIdx=idx;loadPage('chatlog')};
 async function renderChatSession(c,sid){
-  const logs=await API('/api/chat-log/'+sid);
+  const logs=await API('/api/chat-log/'+encodeURIComponent(sid));
   if(!Array.isArray(logs)||!logs.length){c.innerHTML=`<div class="empty">${t('no_messages')}</div>`;return}
   const traces=[];let cur=null;
   // system 也是"这一轮的输入"（系统通知触发的轮次），否则 Input 面板会空
@@ -669,7 +669,7 @@ async function renderChatSession(c,sid){
           <span>Spans <b>${totalSpans}</b></span>
         </div>
       </div>
-      <div class="chat-session-id" title="${sid}">${t('session')}: ${sid}</div>
+      <div class="chat-session-id" title="${escHtml(sid)}">${t('session')}: ${escHtml(sid)}</div>
       ${traces.map((tr,i)=>{
         const isActive=i===sel;
         const uContent=(tr.user?.content||'').slice(0,50);
@@ -683,7 +683,7 @@ async function renderChatSession(c,sid){
           <div class="trace-meta">
             <span class="pill pill-user" style="font-size:9px">USER</span>
             ${tr.assistant?'<span class="pill pill-ai" style="font-size:9px">AI</span>':''}
-            <span class="pill pill-time" style="font-size:9px">${time}</span>
+            <span class="pill pill-time" style="font-size:9px">${escHtml(time)}</span>
             ${dur?`<span class="pill pill-time" style="font-size:9px">${dur}</span>`:''}
             ${tr.assistant?.model?`<span class="pill pill-model" style="font-size:9px">${escHtml(tr.assistant.model)}</span>`:''}
             ${trToolSpans.length?`<span class="pill pill-blue" style="font-size:9px">${trToolSpans.length} spans</span>`:''}${(()=>{const ec=trToolSpans.filter(s=>s.status==='error').length;return ec?`<span class="pill pill-red" style="font-size:9px">${ec} errors</span>`:''})()}
@@ -702,7 +702,7 @@ async function renderChatSession(c,sid){
         ${['simple','opik','pro'].map(lv=>`<button class="detail-tab ${_chatViewLevel===lv?'active':''}" onclick="_chatViewLevel='${lv}';loadPage('chatlog')">${lv==='simple'?'Simple':lv==='opik'?'Opik':'PRO'}</button>`).join('')}
       </div>
       <div class="detail-head">
-        <span class="pill pill-time">${localTime(selLog?.created_at)}</span>
+        <span class="pill pill-time">${escHtml(localTime(selLog?.created_at))}</span>
         ${selLog?.elapsed_s?`<span class="pill pill-time">${selLog.elapsed_s}s</span>`:''}
         ${selLog?.model?`<span class="pill pill-model">${escHtml(selLog.model)}</span>`:''}
         ${selLog?.provider?`<span class="pill pill-provider">${escHtml(selLog.provider)}</span>`:''}

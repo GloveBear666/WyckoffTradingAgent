@@ -1,3 +1,4 @@
+import { ALLOWED_PROXY_TARGET_ORIGINS, isSafeProviderBaseUrl } from '../../packages/shared/src/constants'
 import { normalizeGeminiStream } from '../../packages/shared/src/gemini-sse-normalize'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -29,56 +30,92 @@ function sourceForMarketDataFile(file: string): string {
     : path.join(MARKET_UNIVERSE_DIR, file)
 }
 
+const ALLOWED_DEV_PROXY_ORIGINS = new Set<string>(ALLOWED_PROXY_TARGET_ORIGINS)
+const DEV_FORWARD_HEADERS = new Set(['authorization', 'content-type', 'accept', 'x-api-key', 'anthropic-version'])
+const DEV_ALLOWED_METHODS = new Set(['GET', 'POST', 'OPTIONS'])
+const DEV_MAX_PROXY_BODY = 4 * 1024 * 1024
+
+function resolveDevProxyTarget(raw: string): URL | null {
+  try {
+    const extra = process.env.ALLOWED_CUSTOM_MODEL_ORIGINS
+    const url = new URL(raw)
+    if (!isSafeProviderBaseUrl(url.href, extra)) return null
+    if (ALLOWED_DEV_PROXY_ORIGINS.has(url.origin)) return url
+    const extras = String(extra || '').split(',').map((s) => s.trim()).filter(Boolean)
+    return extras.some((item) => { try { return new URL(item).origin === url.origin } catch { return false } }) ? url : null
+  } catch {
+    return null
+  }
+}
+
 function llmProxyPlugin(): Plugin {
   return {
     name: 'llm-proxy',
     configureServer(server) {
       server.middlewares.use('/api/llm-proxy', async (req, res) => {
-        const targetUrl = req.headers['x-target-url'] as string
-        if (!targetUrl) {
-          res.statusCode = 400
-          res.end(JSON.stringify({ error: 'Missing X-Target-URL header' }))
+        const method = req.method || 'POST'
+        if (!DEV_ALLOWED_METHODS.has(method)) {
+          res.statusCode = 405
+          res.end(JSON.stringify({ error: 'Method is not allowed' }))
+          return
+        }
+        const targetRaw = String(req.headers['x-target-url'] || '')
+        const target = resolveDevProxyTarget(targetRaw)
+        if (!target) {
+          res.statusCode = 403
+          res.end(JSON.stringify({ error: 'X-Target-URL is not allowed' }))
           return
         }
 
-        const url = targetUrl + (req.url || '')
-        const headers: Record<string, string> = {}
-        for (const [key, value] of Object.entries(req.headers)) {
-          if (key === 'host' || key === 'x-target-url' || key === 'connection') continue
-          if (value) headers[key] = Array.isArray(value) ? value[0]! : value
-        }
-
+        const proxyUrl = new URL(req.url || '/', 'http://localhost')
+        const url = `${target.href.replace(/\/$/, '')}${proxyUrl.pathname}${proxyUrl.search}`
         try {
           const chunks: Buffer[] = []
-          await new Promise<void>((resolve) => {
-            req.on('data', (chunk) => { chunks.push(Buffer.from(chunk)) })
+          let total = 0
+          await new Promise<void>((resolve, reject) => {
+            req.on('data', (chunk) => {
+              const buf = Buffer.from(chunk)
+              total += buf.length
+              if (total > DEV_MAX_PROXY_BODY) {
+                reject(new Error('Request body is too large'))
+                return
+              }
+              chunks.push(buf)
+            })
             req.on('end', () => resolve())
+            req.on('error', reject)
           })
           const body = Buffer.concat(chunks)
 
-          const fetchHeaders: Record<string, string> = {}
-          for (const [key, value] of Object.entries(headers)) {
-            if (key === 'content-length' || key === 'user-agent') continue
-            fetchHeaders[key] = value
+          const fetchHeaders: Record<string, string> = { 'user-agent': 'wyckoff-dev-proxy/1.0' }
+          for (const [key, value] of Object.entries(req.headers)) {
+            const lower = key.toLowerCase()
+            if (!DEV_FORWARD_HEADERS.has(lower) || !value) continue
+            fetchHeaders[lower] = Array.isArray(value) ? value[0]! : value
           }
-          fetchHeaders['content-length'] = String(body.length)
-          fetchHeaders['user-agent'] = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
 
           const response = await fetch(url, {
-            method: req.method || 'POST',
+            method,
             headers: fetchHeaders,
-            body: body.length > 0 ? body : undefined,
+            body: body.length > 0 && method !== 'GET' ? body : undefined,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(240_000),
           })
+          if (response.status >= 300 && response.status < 400) {
+            res.statusCode = 502
+            res.end(JSON.stringify({ error: 'Upstream redirects are not allowed' }))
+            return
+          }
 
           res.statusCode = response.status
           for (const [key, value] of response.headers.entries()) {
-            if (key === 'transfer-encoding' || key === 'content-encoding' || key === 'content-length') continue
+            const lower = key.toLowerCase()
+            if (['transfer-encoding', 'content-encoding', 'content-length', 'set-cookie'].includes(lower) || lower.startsWith('access-control-')) continue
             res.setHeader(key, value)
           }
 
           const contentType = response.headers.get('content-type') || ''
-          const proxyPath = (req.url || '').split('?')[0] || ''
-          const isGeminiChat = targetUrl.startsWith(GEMINI_ORIGIN) && proxyPath.endsWith('/chat/completions')
+          const isGeminiChat = target.origin === GEMINI_ORIGIN && proxyUrl.pathname.endsWith('/chat/completions')
           if (isGeminiChat && SSE_CONTENT_RE.test(contentType) && response.body) {
             Readable.fromWeb(normalizeGeminiStream(response.body)).pipe(res)
             return
@@ -88,9 +125,8 @@ function llmProxyPlugin(): Plugin {
           res.end(Buffer.from(responseBody))
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err)
-          console.error(`[llm-proxy] ERROR: ${msg}`)
-          res.statusCode = 502
-          res.end(JSON.stringify({ error: { message: `Proxy error → ${url}: ${msg}` } }))
+          res.statusCode = msg.includes('too large') ? 413 : 502
+          res.end(JSON.stringify({ error: { message: `Proxy error: ${msg}` } }))
         }
       })
     },

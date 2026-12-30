@@ -17,7 +17,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024
 const UPSTREAM_TIMEOUT_MS = 60_000
 
 function isAllowedOrigin(origin: string | null, env?: { ALLOWED_ORIGINS?: string }): boolean {
-  if (!origin) return true
+  if (!origin) return false
   if (LOCAL_ALLOWED_ORIGINS.has(origin)) return true
   const extra = String(env?.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean)
   return extra.includes(origin)
@@ -67,7 +67,7 @@ function isGeminiChatCompletion(targetUrl: URL, proxyPath: string): boolean {
   return targetUrl.origin === 'https://generativelanguage.googleapis.com' && proxyPath.endsWith('/chat/completions')
 }
 
-export const onRequest: PagesFunction<{ ALLOWED_ORIGINS?: string; ALLOWED_CUSTOM_MODEL_ORIGINS?: string }> = async (context) => {
+export const onRequest: PagesFunction<{ ALLOWED_ORIGINS?: string; ALLOWED_CUSTOM_MODEL_ORIGINS?: string; SELFHOST_AUTH_TOKEN?: string }> = async (context) => {
   const { request, env } = context
   const origin = request.headers.get('Origin')
   const cors = corsHeaders(origin, env)
@@ -81,6 +81,14 @@ export const onRequest: PagesFunction<{ ALLOWED_ORIGINS?: string; ALLOWED_CUSTOM
 
   if (request.method === 'OPTIONS') {
     return new Response(null, { headers: cors })
+  }
+
+  const requiredToken = env?.SELFHOST_AUTH_TOKEN?.trim()
+  if (requiredToken) {
+    const supplied = request.headers.get('X-Selfhost-Token')?.trim() || ''
+    if (supplied !== requiredToken) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401, headers: cors })
+    }
   }
 
   const targetUrl = request.headers.get('X-Target-URL')
@@ -126,7 +134,8 @@ export const onRequest: PagesFunction<{ ALLOWED_ORIGINS?: string; ALLOWED_CUSTOM
 
     const respHeaders = new Headers()
     response.headers.forEach((value, key) => {
-      if (!['transfer-encoding', 'content-encoding'].includes(key)) {
+      const lower = key.toLowerCase()
+      if (!['transfer-encoding', 'content-encoding', 'content-length', 'set-cookie'].includes(lower) && !lower.startsWith('access-control-')) {
         respHeaders.set(key, value)
       }
     })

@@ -40,6 +40,13 @@ export function createAdminSupabase(env: Env) {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
 }
 
+export function verifySelfHostToken(env: Env, suppliedToken: string): boolean {
+  const required = env.SELFHOST_AUTH_TOKEN?.trim()
+  if (!required) return true
+  const clean = suppliedToken.trim()
+  return Boolean(clean) && constantTimeEquals(clean, required)
+}
+
 export async function resolveUserId(env: Env, accessToken: string): Promise<string | null> {
   if (isSelfHostMode(env)) {
     const required = env.SELFHOST_AUTH_TOKEN?.trim()

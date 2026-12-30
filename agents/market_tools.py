@@ -214,7 +214,7 @@ def _akshare_latest_row(ts_code: str, row, columns: dict[str, str]) -> dict:
 
 
 def resolve_market_history_index(index: str) -> tuple[str, str, str]:
-    raw = str(index or "sse").strip()
+    raw = str(index or "spy").strip()
     key = MARKET_HISTORY_ALIASES.get(raw, MARKET_HISTORY_ALIASES.get(raw.lower(), raw.lower()))
     if key in MARKET_HISTORY_INDEXES:
         symbol, name = MARKET_HISTORY_INDEXES[key]
@@ -223,8 +223,8 @@ def resolve_market_history_index(index: str) -> tuple[str, str, str]:
     for item_key, (symbol, name) in MARKET_HISTORY_INDEXES.items():
         if code in {symbol, symbol.split(".", 1)[0]}:
             return item_key, symbol, name
-    symbol, name = MARKET_HISTORY_INDEXES["sse"]
-    return "sse", symbol, name
+    symbol, name = MARKET_HISTORY_INDEXES["spy"]
+    return "spy", symbol, name
 
 
 def json_float(value: Any, digits: int = 2) -> float | None:
@@ -328,7 +328,7 @@ def market_history_rows(df: Any) -> list[dict[str, Any]]:
     ]
 
 
-def get_market_history(days: int = 100, index: str = "sse", tool_context: ToolContext | None = None) -> dict:
+def get_market_history(days: int = 100, index: str = "spy", tool_context: ToolContext | None = None) -> dict:
     try:
         requested_days = max(1, min(int(days or 100), 320))
         lookback = max(20, requested_days)

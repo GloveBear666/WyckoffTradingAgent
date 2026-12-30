@@ -59,6 +59,7 @@ const CN_EXCHANGES = new Set(['SSE', 'SZSE', 'BSE', 'SHSE', 'SH', 'SZ', 'BJ', 'H
 const US_EXCHANGES = new Set(['NASDAQ', 'NYSE', 'AMEX', 'ARCA', 'BATS', 'CBOE', 'TVC', 'SP', 'DJ'])
 const CRYPTO_EXCHANGES = new Set([
   'BINANCE', 'COINBASE', 'BYBIT', 'OKX', 'KRAKEN', 'BITSTAMP', 'BITFINEX', 'KUCOIN', 'CRYPTOCAP',
+  'MEXC', 'GATEIO', 'DERIBIT', 'HTX', 'BITGET', 'CRYPTO',
 ])
 const KNOWN_CRYPTO_BASES = new Set([
   'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'AVAX', 'DOT', 'LINK', 'LTC', 'BCH',
@@ -152,6 +153,7 @@ export async function resolveTradingViewAuthToken(
     const cookie = sign ? `sessionid=${sid}; sessionid_sign=${sign}` : `sessionid=${sid}`
     const resp = await fetcher(`${TV_ORIGIN}/chart/`, {
       headers: { 'User-Agent': TV_UA, Cookie: cookie },
+      signal: AbortSignal.timeout(15_000),
     })
     const html = await resp.text()
     const match = html.match(/"auth_token"\s*:\s*"([^"]+)"/)
@@ -325,6 +327,7 @@ async function scannerPost(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: TV_ORIGIN, 'User-Agent': TV_UA },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15_000),
   })
   if (!resp.ok) throw new Error(`TradingView Scanner HTTP ${resp.status}`)
   const json = (await resp.json()) as { data?: Array<{ s?: string; d?: unknown[] }> }
@@ -336,23 +339,38 @@ function numOrNull(v: unknown): number | null {
   return v != null && v !== '' && Number.isFinite(n) ? n : null
 }
 
+function usCandidateSymbols(raw: string): { canonical: string; candidates: string[] } {
+  const text = raw.trim().toUpperCase().replace(/\s+/g, '')
+  const canonical = normalizeTradingViewSymbol(text)
+  if (text.includes(':')) return { canonical, candidates: [canonical] }
+  const ticker = text.endsWith('.US') ? text.slice(0, -3) : text
+  if (US_EXCHANGE_HINTS[ticker]) return { canonical, candidates: [canonical] }
+  return { canonical, candidates: [`NASDAQ:${ticker}`, `NYSE:${ticker}`, `AMEX:${ticker}`] }
+}
+
 export async function fetchTradingViewQuotes(
   symbols: string[],
   fetcher: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<Record<string, TradingViewQuote>> {
-  const usTickers: string[] = []
-  const cryptoTickers: string[] = []
+  const usTickerSet = new Set<string>()
+  const cryptoTickerSet = new Set<string>()
+  const usAliases: Array<{ canonical: string; candidates: string[] }> = []
   for (const raw of symbols) {
     if (!raw.trim() || isCnAshareSymbol(raw)) continue
     const tvSym = normalizeTradingViewSymbol(raw)
-    if (detectTradingViewMarket(tvSym) === 'crypto') cryptoTickers.push(tvSym)
-    else usTickers.push(tvSym)
+    if (detectTradingViewMarket(tvSym) === 'crypto') {
+      cryptoTickerSet.add(tvSym)
+    } else {
+      const entry = usCandidateSymbols(raw)
+      usAliases.push(entry)
+      for (const candidate of entry.candidates) usTickerSet.add(candidate)
+    }
   }
   const cols = ['name', 'description', 'open', 'high', 'low', 'close', 'change', 'volume', 'Value.Traded']
   const out: Record<string, TradingViewQuote> = {}
   const jobs: Array<[string, string[], TradingViewMarket]> = [
-    [TV_SCANNER_AMERICA, usTickers, 'us'],
-    [TV_SCANNER_CRYPTO, cryptoTickers, 'crypto'],
+    [TV_SCANNER_AMERICA, Array.from(usTickerSet), 'us'],
+    [TV_SCANNER_CRYPTO, Array.from(cryptoTickerSet), 'crypto'],
   ]
   await Promise.all(jobs.map(async ([url, tickers, market]) => {
     if (tickers.length === 0) return
@@ -375,6 +393,11 @@ export async function fetchTradingViewQuotes(
       }
     }
   }))
+  for (const { canonical, candidates } of usAliases) {
+    if (out[canonical]) continue
+    const hit = candidates.map((sym) => out[sym]).find(Boolean)
+    if (hit) out[canonical] = hit
+  }
   return out
 }
 
@@ -450,6 +473,7 @@ export async function searchTradingViewSymbols(
   const params = new URLSearchParams({ text: q, hl: '0', lang: 'en', domain: 'production' })
   const resp = await fetcher(`${TV_SYMBOL_SEARCH}?${params}`, {
     headers: { Origin: TV_ORIGIN, 'User-Agent': TV_UA },
+    signal: AbortSignal.timeout(15_000),
   })
   if (!resp.ok) throw new Error(`TradingView search HTTP ${resp.status}`)
   const payload = (await resp.json()) as { symbols?: Array<Record<string, unknown>> }

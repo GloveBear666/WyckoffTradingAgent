@@ -47,10 +47,7 @@ def login(email: str, password: str) -> dict[str, Any]:
     }
     save_session(data)
     save_config_key("email", email)
-    save_config_key("password", password)
-    # 单独记一份**不参与自动登录**的邮箱：退出登录会清掉 email/password
-    # （否则会被静默登回去），但下次登录页仍该预填邮箱 —— 那是便利，不是凭据。
-    # 拆成两个键才能让「清凭据」和「记住是谁」互不干扰。
+    # 不再在 wyckoff.json 持久化明文 password（刷新走 session.json 的 refresh_token）。
     save_config_key("last_email", email)
     return data
 

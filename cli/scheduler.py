@@ -87,12 +87,20 @@ def load_schedules() -> list[Schedule]:
 
 
 def save_schedules(schedules: list[Schedule]) -> None:
-    """整份写回。原子写 —— 进程被杀不会留下截断的 JSON。"""
+    """整份写回。使用唯一临时文件原子替换，避免并发写入撞名或截断。"""
+    import tempfile
+
     SCHEDULES_PATH.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps([asdict(s) for s in schedules], ensure_ascii=False, indent=2)
-    tmp = SCHEDULES_PATH.with_suffix(".json.tmp")
-    tmp.write_text(payload, encoding="utf-8")
-    os.replace(tmp, SCHEDULES_PATH)
+    fd, tmp_name = tempfile.mkstemp(dir=SCHEDULES_PATH.parent, prefix=".schedules.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp, SCHEDULES_PATH)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 LOCK_PATH = SCHEDULES_PATH.with_suffix(".lock")
@@ -131,12 +139,16 @@ def schedules_lock(timeout: float = 5.0) -> Iterator[None]:
 
 
 def pending_check_minutes(last_check_at: datetime | None, now: datetime) -> list[datetime]:
-    """Minutes to evaluate since the last check, so a delayed tick (e.g. blocked by a
-    long-running task) doesn't silently skip a cron minute that fell in the gap."""
+    """Minutes to evaluate since the last check using calendar-minute deltas so 59.8s/60.2s tick drift never skips a cron minute."""
     if last_check_at is None or last_check_at >= now:
         return [now]
-    gap_minutes = min(int((now - last_check_at).total_seconds() // 60), SCHEDULE_CHECK_MAX_CATCHUP_MINUTES)
-    return [now - timedelta(minutes=offset) for offset in range(gap_minutes - 1, -1, -1)]
+    now_min = now.replace(second=0, microsecond=0)
+    last_min = last_check_at.replace(second=0, microsecond=0)
+    gap_minutes = int((now_min - last_min).total_seconds() // 60)
+    if gap_minutes <= 0:
+        return []
+    capped = min(gap_minutes, SCHEDULE_CHECK_MAX_CATCHUP_MINUTES)
+    return [now_min - timedelta(minutes=offset) for offset in range(capped - 1, -1, -1)]
 
 
 def due_schedules(

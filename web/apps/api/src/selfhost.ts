@@ -17,6 +17,7 @@ import {
   normalizeGeminiStream,
 } from '@wyckoff/shared'
 import { createApiApp, type Env } from './app'
+import { verifySelfHostToken } from './middleware/auth'
 import { chatRoutes } from './routes/chat'
 import { marketRoutes } from './routes/market'
 import { portfolioRoutes } from './routes/portfolio'
@@ -90,6 +91,14 @@ function resolveProxyTarget(raw: string, extraAllowed?: string): URL | null {
   }
 }
 
+const ALLOWED_PROXY_METHODS = new Set(['GET', 'POST', 'OPTIONS'])
+const STRIPPED_UPSTREAM_HEADERS = new Set([
+  'transfer-encoding',
+  'content-encoding',
+  'content-length',
+  'set-cookie',
+])
+
 export function createSelfHostApp() {
   const app = createApiApp(missingWorkerRuntimeSecrets)
   app.route('/api/chat', chatRoutes)
@@ -99,6 +108,17 @@ export function createSelfHostApp() {
   app.route('/api/shadow-ledger', shadowLedgerRoutes)
 
   app.all('/api/llm-proxy/*', async (c) => {
+    if (!ALLOWED_PROXY_METHODS.has(c.req.method)) {
+      return c.json({ error: 'Method is not allowed' }, 405)
+    }
+    if (c.req.method !== 'OPTIONS' && c.env.SELFHOST_AUTH_TOKEN?.trim()) {
+      const headerToken = c.req.header('X-Selfhost-Token') || ''
+      const authHeader = c.req.header('Authorization') || ''
+      const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : ''
+      if (!verifySelfHostToken(c.env, headerToken || bearer)) {
+        return c.json({ error: 'Unauthorized' }, 401)
+      }
+    }
     const targetRaw = c.req.header('X-Target-URL') || ''
     const target = resolveProxyTarget(targetRaw, c.env.ALLOWED_CUSTOM_MODEL_ORIGINS)
     if (!target) return c.json({ error: 'X-Target-URL is not allowed' }, 403)
@@ -116,14 +136,15 @@ export function createSelfHostApp() {
       headers,
       body,
       redirect: 'manual',
-      signal: AbortSignal.timeout(240_000),
+      signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(240_000)]),
     })
     if (upstream.status >= 300 && upstream.status < 400) {
       return c.json({ error: 'Upstream redirects are not allowed' }, 502)
     }
     const respHeaders = new Headers()
     upstream.headers.forEach((value, key) => {
-      if (!['transfer-encoding', 'content-encoding', 'content-length'].includes(key.toLowerCase())) respHeaders.set(key, value)
+      const lower = key.toLowerCase()
+      if (!STRIPPED_UPSTREAM_HEADERS.has(lower) && !lower.startsWith('access-control-')) respHeaders.set(key, value)
     })
     const isGeminiSse =
       target.origin === 'https://generativelanguage.googleapis.com'
@@ -174,12 +195,21 @@ export function cacheControlForStatic(relPath: string): string {
     : 'no-cache'
 }
 
-async function tryServeStatic(res: ServerResponse, distDir: string, reqPath: string): Promise<boolean> {
-  const cleanPath = decodeURIComponent(reqPath.split('?')[0] || '/')
+function safeDecodePath(reqPath: string): string | null {
+  try {
+    return decodeURIComponent(reqPath.split('?')[0] || '/')
+  } catch {
+    return null
+  }
+}
+
+async function tryServeStatic(res: ServerResponse, distDir: string, reqPath: string): Promise<'served' | 'bad_request' | 'not_found'> {
+  const cleanPath = safeDecodePath(reqPath)
+  if (cleanPath === null) return 'bad_request'
   const rel = cleanPath === '/' ? 'index.html' : cleanPath.replace(/^\/+/, '')
   const resolvedDist = path.resolve(distDir)
   const candidate = path.resolve(resolvedDist, rel)
-  if (candidate !== resolvedDist && !candidate.startsWith(resolvedDist + path.sep)) return false
+  if (candidate !== resolvedDist && !candidate.startsWith(resolvedDist + path.sep)) return 'not_found'
 
   // Never serve index.html for missing JS/CSS/asset requests (prevents MIME-mismatch chunk crashes).
   const targets = shouldFallbackToSpaIndex(rel)
@@ -199,15 +229,15 @@ async function tryServeStatic(res: ServerResponse, distDir: string, reqPath: str
         'Cache-Control': cacheControlForStatic(servedRel),
       })
       res.end(content)
-      return true
+      return 'served'
     } catch {
       continue
     }
   }
-  return false
+  return 'not_found'
 }
 
-async function toWebRequest(req: IncomingMessage, hostHeader: string): Promise<Request> {
+async function toWebRequest(req: IncomingMessage, hostHeader: string, signal: AbortSignal): Promise<Request> {
   const url = `http://${hostHeader}${req.url || '/'}`
   const headers = new Headers()
   for (const [key, val] of Object.entries(req.headers)) {
@@ -220,6 +250,7 @@ async function toWebRequest(req: IncomingMessage, hostHeader: string): Promise<R
     method: req.method,
     headers,
     body,
+    signal,
     ...(hasBody ? { duplex: 'half' } : {}),
   } as RequestInit)
 }
@@ -236,9 +267,13 @@ export function startSelfHostServer() {
     try {
       const reqPath = req.url || '/'
       if (reqPath.startsWith('/api/')) {
+        const ac = new AbortController()
+        res.on('close', () => {
+          if (!res.writableEnded) ac.abort()
+        })
         const rawHost = req.headers.host
         const hostHeader = (Array.isArray(rawHost) ? rawHost[0] : rawHost) || `${host}:${port}`
-        const webReq = await toWebRequest(req, hostHeader)
+        const webReq = await toWebRequest(req, hostHeader, ac.signal)
         const webRes = await app.fetch(webReq, env)
         const outHeaders: Record<string, string | string[]> = {}
         webRes.headers.forEach((v, k) => { outHeaders[k] = v })
@@ -256,9 +291,12 @@ export function startSelfHostServer() {
         res.end()
         return
       }
-      const served = await tryServeStatic(res, distDir, reqPath)
-      if (!served) {
-        const cleanRel = decodeURIComponent(reqPath.split('?')[0] || '/').replace(/^\/+/, '')
+      const status = await tryServeStatic(res, distDir, reqPath)
+      if (status === 'bad_request') {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' })
+        res.end(JSON.stringify({ error: 'Malformed request path' }))
+      } else if (status === 'not_found') {
+        const cleanRel = (safeDecodePath(reqPath) || '/').replace(/^\/+/, '')
         const msg = shouldFallbackToSpaIndex(cleanRel)
           ? 'Web build not found; run pnpm --filter @wyckoff/web build first.'
           : 'Not Found'
@@ -266,6 +304,10 @@ export function startSelfHostServer() {
         res.end(JSON.stringify({ error: msg }))
       }
     } catch (err) {
+      if (res.headersSent) {
+        if (!res.writableEnded) res.end()
+        return
+      }
       res.writeHead(500, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Internal Server Error' }))
     }

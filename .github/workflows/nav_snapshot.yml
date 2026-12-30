@@ -54,10 +54,18 @@ jobs:
           pip install -e .
 
       - name: Record NAV snapshot
+        env:
+          IN_DATE: ${{ github.event.inputs.date || '' }}
+          IN_APPLY: ${{ github.event.inputs.apply || 'true' }}
         run: |
-          python scripts/nav_snapshot_job.py \
-            ${{ github.event.inputs.date && format('--date {0}', github.event.inputs.date) || '' }} \
-            ${{ github.event.inputs.apply == 'false' && '' || '--apply' }}
+          args=()
+          if [ -n "${IN_DATE}" ]; then
+            args+=(--date "${IN_DATE}")
+          fi
+          if [ "${IN_APPLY}" != "false" ]; then
+            args+=(--apply)
+          fi
+          python scripts/nav_snapshot_job.py "${args[@]}"
 
       - name: Report NAV gaps (last 30 days)
         if: always()

@@ -12,13 +12,17 @@ interface GithubRelease {
   assets: ReleaseAsset[]
 }
 
-const RELEASES_API = 'https://api.github.com/repos/YoungCan-Wang/WyckoffTradingAgent/releases?per_page=30'
+const DEFAULT_RELEASES_REPO = 'GloveBear666/WyckoffTradingAgent'
 
-export const onRequest: PagesFunction = async (context) => {
+export const onRequest: PagesFunction<{ DESKTOP_RELEASES_REPO?: string }> = async (context) => {
   if (context.request.method !== 'GET') {
     return Response.json({ error: 'method_not_allowed' }, { status: 405 })
   }
-  const upstream = await fetch(RELEASES_API, {
+  const repo = (context.env?.DESKTOP_RELEASES_REPO || DEFAULT_RELEASES_REPO).trim()
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+    return Response.json({ error: 'release_repo_not_configured' }, { status: 404 })
+  }
+  const upstream = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=30`, {
     headers: {
       Accept: 'application/vnd.github+json',
       'User-Agent': 'Wyckoff-desktop-update-check',

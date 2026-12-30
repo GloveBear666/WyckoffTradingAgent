@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from integrations.data_source_tradingview import TradingViewClient, normalize_tv_symbol
+from integrations.data_source_tradingview import fetch_tv_quotes, normalize_tv_symbol
 
 
 def load_portfolio_marks(
@@ -23,14 +23,14 @@ def load_portfolio_quote_marks(
     codes = _position_codes(positions)
     if not codes:
         return {}, {}, {"USD": 1.0}
-    quotes = TradingViewClient().get_quotes(codes)
+    quotes = fetch_tv_quotes(codes)
     prices: dict[str, float] = {}
     prev_closes: dict[str, float] = {}
     for code in codes:
         tv_sym = normalize_tv_symbol(code)
         row = quotes.get(tv_sym) or quotes.get(code) or {}
         close = float(row.get("close") or 0.0)
-        change_pct = float(row.get("change_pct") or 0.0)
+        change_pct = float(row.get("pct_chg") if row.get("pct_chg") is not None else (row.get("change_pct") or 0.0))
         prices[code] = close
         prev_closes[code] = round(close / (1.0 + change_pct / 100.0), 6) if close > 0 and change_pct != -100.0 else 0.0
     return prices, prev_closes, {"USD": 1.0}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from agents.tool_context import ToolContext, get_user_client
 from core.pattern_review.records import pattern_review_tool_records
@@ -442,7 +443,7 @@ def _query_archive(
         from utils.context_archive import restore_context_archive, search_context_archives
 
         if archive_ref:
-            return _restore_archive(archive_ref, restore_context_archive)
+            return _restore_archive(archive_ref, tool_context, restore_context_archive)
         if not query:
             return {"error": "查询归档时必须提供 query 或 archive_ref 参数"}
         return _search_archive(query, limit, tool_context, search_context_archives)
@@ -457,7 +458,14 @@ def _archive_session_id(tool_context: ToolContext | None) -> str:
     return ""
 
 
-def _restore_archive(archive_ref: str, restore_context_archive) -> dict:
+def _restore_archive(archive_ref: str, tool_context: ToolContext | None, restore_context_archive) -> dict:
+    current_session = _archive_session_id(tool_context)
+    if current_session:
+        from utils.context_archive import _safe_session_id
+
+        match = re.search(r"archive://([^/\s]+)/", str(archive_ref or ""))
+        if not match or _safe_session_id(match.group(1)) != _safe_session_id(current_session):
+            return {"error": "安全拦截: 禁止跨会话读取其他对话归档"}
     records = restore_context_archive(archive_ref)
     if not records:
         return {"error": f"未找到或无法还原归档: {archive_ref}"}

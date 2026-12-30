@@ -2,6 +2,7 @@ import { Ratelimit, type Duration } from '@upstash/ratelimit'
 import { Redis } from '@upstash/redis/cloudflare'
 import { createMiddleware } from 'hono/factory'
 import type { Env } from '../app'
+import { isSelfHostMode } from '../services/selfhost-store'
 import type { AuthContext } from './auth'
 
 type RateLimitBindings = {
@@ -65,6 +66,17 @@ export function createRateLimitMiddleware(policy: RateLimitPolicy, options: Rate
   const distributedFactory = options.createDistributedLimiter || ((env: Env) => createUpstashLimiter(env, policy))
 
   return createMiddleware<RateLimitBindings>(async (c, next) => {
+    const hasExplicitLimit = Boolean(
+      c.env.CHAT_DAILY_LIMIT_PER_USER
+      || c.env.CHAT_MIN_INTERVAL_MS
+      || c.env.AGENT_RUN_DAILY_LIMIT_PER_USER
+      || c.env.AGENT_RUN_MIN_INTERVAL_MS
+      || c.env.UPSTASH_REDIS_REST_URL,
+    )
+    if (isSelfHostMode(c.env) && !hasExplicitLimit && !options.createDistributedLimiter) {
+      await next()
+      return
+    }
     const userId = c.get('auth').userId
     const result = await checkRateLimit(c.env, userId, localLimiter, distributedFactory)
     setRateLimitHeaders((name, value) => c.header(name, value), result)

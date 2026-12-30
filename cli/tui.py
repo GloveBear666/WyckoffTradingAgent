@@ -4599,7 +4599,17 @@ class WyckoffTUI(App):
         try:
             if sys.platform == "darwin":
                 subprocess.Popen(
-                    ["osascript", "-e", f'display notification "{message}" with title "Wyckoff 读盘室"'],
+                    [
+                        "osascript",
+                        "-e",
+                        "on run argv",
+                        "-e",
+                        'display notification (item 1 of argv) with title "Wyckoff 读盘室"',
+                        "-e",
+                        "end run",
+                        "--",
+                        message,
+                    ],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )

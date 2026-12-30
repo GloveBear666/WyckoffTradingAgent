@@ -547,9 +547,9 @@ def _fetch_intraday_if_extreme_day(code: str, normalized_df) -> Any:
         return None
 
     try:
-        from integrations.data_source_tradingview import TradingViewClient
+        from integrations.data_source_tradingview import fetch_intraday_tradingview
 
-        return TradingViewClient().get_bars(code, interval="5", bars=120)
+        return fetch_intraday_tradingview(code, period="5m", count=120)
     except Exception:
         logger.warning("failed to fetch intraday data for extreme-day diagnosis: %s", code, exc_info=True)
         return None

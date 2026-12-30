@@ -8,11 +8,16 @@ import socket
 from urllib.parse import urlparse
 
 SECRET_ASSIGNMENT_RE = re.compile(
-    r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|authorization|cookie)\b"
-    r"\s*[:=]\s*([\"']?)[^\s\"',;]+"
+    r"(?i)([\"']?)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|"
+    r"authorization|cookie|tradingview_session_id(?:_sign)?|sessionid(?:_sign)?|"
+    r"tushare_token|supabase_(?:service_role_)?key)\b\1"
+    r"\s*[:=]\s*([\"']?)[^\s\"',;{}]+"
 )
 BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}")
-COMMON_SECRET_VALUE_RE = re.compile(r"\b(?:sk|ak|pk|ghp|gho|github_pat|glpat|xoxb|xoxp|AIza)[A-Za-z0-9_\-]{12,}\b")
+COMMON_SECRET_VALUE_RE = re.compile(
+    r"\b(?:(?:sk|ak|pk|ghp|gho|github_pat|glpat|xoxb|xoxp|AIza)[A-Za-z0-9_\-]{12,}|"
+    r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b"
+)
 _PROXY_FAKE_IP_NETWORKS = (ipaddress.ip_network("198.18.0.0/15"),)
 
 
@@ -23,7 +28,7 @@ def security_error(message: str) -> dict:
 def redact_sensitive_text(text: str) -> str:
     if not text:
         return text
-    redacted = SECRET_ASSIGNMENT_RE.sub(lambda m: f"{m.group(1)}={m.group(2)}***REDACTED***", text)
+    redacted = SECRET_ASSIGNMENT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(1)}={m.group(3)}***REDACTED***", text)
     redacted = BEARER_RE.sub("Bearer ***REDACTED***", redacted)
     return COMMON_SECRET_VALUE_RE.sub("***REDACTED***", redacted)
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { User, ShieldCheck, Database, Brain, Bell, ChevronDown, Eye, EyeOff, PlugZap, RefreshCw } from 'lucide-react'
-import { apiUrl } from '@/lib/api-url'
+import { apiFetch, apiUrl, getSelfHostAuthToken } from '@/lib/api-url'
 import { isSelfHostWeb, supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { PROVIDERS, PROVIDER_LABELS, PROVIDER_BASE_URLS, PROVIDER_DEFAULT_MODELS, PROVIDER_PRESET_MODELS, REASONING_EFFORTS } from '@wyckoff/shared'
@@ -149,7 +149,7 @@ function useSettingsForm(
   const loadSettings = useCallback(async (uid: string) => {
     let data: SettingsRow | null = null
     if (isSelfHostWeb) {
-      const resp = await fetch(apiUrl('/api/settings')).catch(() => null)
+      const resp = await apiFetch('/api/settings').catch(() => null)
       if (resp?.ok) data = (await resp.json().catch(() => null)) as SettingsRow | null
     } else {
       const res = await supabase.from('user_settings').select('*').eq('user_id', uid).single()
@@ -185,7 +185,7 @@ function useSettingsForm(
     })
     let saveError: string | null = null
     if (isSelfHostWeb) {
-      const resp = await fetch(apiUrl('/api/settings'), {
+      const resp = await apiFetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -923,7 +923,7 @@ function buildDefaultProviderConfigs(): Record<string, ProviderConfig> {
 }
 
 async function currentAccessToken(): Promise<string> {
-  if (isSelfHostWeb) return 'selfhost-local'
+  if (isSelfHostWeb) return getSelfHostAuthToken() || 'selfhost-local'
   const { data } = await supabase.auth.getSession()
   return data.session?.access_token || ''
 }
@@ -982,7 +982,6 @@ function buildSettingsPayload(args: {
     anthropic_api_key: args.configs.anthropic?.api_key || '',
     anthropic_model: args.configs.anthropic?.model || PROVIDER_DEFAULT_MODELS.anthropic,
     anthropic_base_url: args.configs.anthropic?.base_url || PROVIDER_BASE_URLS.anthropic,
-    custom_providers: {},
     tradingview_session_id: args.tradingviewSessionId,
     tradingview_session_id_sign: args.tradingviewSessionSign,
     feishu_webhook: args.feishuWebhook,

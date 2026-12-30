@@ -24,7 +24,7 @@ SELL = "sell"
 class Fill:
     code: str
     side: str
-    shares: int
+    shares: float
     price: float
     trade_date: str
     name: str = ""
@@ -44,7 +44,7 @@ class Holding:
 
     code: str
     name: str
-    shares: int
+    shares: float
     cost_price: float
     buy_dt: str
 

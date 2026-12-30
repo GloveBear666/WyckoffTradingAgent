@@ -41,7 +41,23 @@ TV_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Ch
 _CN_EXCHANGES = frozenset({"SSE", "SZSE", "BSE", "SHSE", "SH", "SZ", "BJ", "HKEX", "HK"})
 _US_EXCHANGES = frozenset({"NASDAQ", "NYSE", "AMEX", "ARCA", "BATS", "CBOE", "TVC", "SP", "DJ"})
 _CRYPTO_EXCHANGES = frozenset(
-    {"BINANCE", "COINBASE", "BYBIT", "OKX", "KRAKEN", "BITSTAMP", "BITFINEX", "KUCOIN", "CRYPTOCAP"}
+    {
+        "BINANCE",
+        "COINBASE",
+        "BYBIT",
+        "OKX",
+        "KRAKEN",
+        "BITSTAMP",
+        "BITFINEX",
+        "KUCOIN",
+        "CRYPTOCAP",
+        "MEXC",
+        "GATEIO",
+        "DERIBIT",
+        "HTX",
+        "BITGET",
+        "CRYPTO",
+    }
 )
 _KNOWN_CRYPTO_BASES = frozenset(
     {
@@ -153,8 +169,12 @@ _INTERVAL_MAP = {
     "1M": "1M",
 }
 _TV_AUTH_LOCK = threading.Lock()
-_TV_AUTH_CACHE: tuple[str, float] = ("", 0.0)
+_TV_AUTH_CACHE: tuple[str, str, float] = ("", "", 0.0)
+_SYMBOL_CACHE_LOCK = threading.Lock()
 _SYMBOL_CACHE: dict[str, str] = {}
+_SYMBOL_CACHE_MAX = 2048
+_MAX_WS_HEADER_BYTES = 64 * 1024
+_MAX_WS_FRAME_BYTES = 16 * 1024 * 1024
 _AUTH_TOKEN_RE = re.compile(r'"auth_token"\s*:\s*"([^"]+)"')
 _CN_ASHARE_RE = re.compile(r"^(?:\d{6}(?:\.(?:SH|SZ|BJ))?|(?:SSE|SZSE|BSE):\d{6})$", re.I)
 
@@ -197,35 +217,43 @@ def detect_tv_market(raw: str) -> Literal["us", "crypto"]:
     return "us"
 
 
+def _cache_symbol(key: str, resolved: str) -> None:
+    with _SYMBOL_CACHE_LOCK:
+        if len(_SYMBOL_CACHE) >= _SYMBOL_CACHE_MAX:
+            _SYMBOL_CACHE.clear()
+        _SYMBOL_CACHE[key] = resolved
+
+
 def normalize_tv_symbol(raw: str, *, allow_network_lookup: bool = True) -> str:
     """Normalize US stock or Crypto code into TradingView `EXCHANGE:SYMBOL` format."""
     text = assert_supported_symbol(raw).upper().replace(" ", "")
     if ":" in text:
         return text
-    if text in _SYMBOL_CACHE:
-        return _SYMBOL_CACHE[text]
+    with _SYMBOL_CACHE_LOCK:
+        cached = _SYMBOL_CACHE.get(text)
+    if cached:
+        return cached
 
     market = detect_tv_market(text)
     if market == "crypto":
         resolved = _normalize_crypto_tv_symbol(text)
-        _SYMBOL_CACHE[text] = resolved
+        _cache_symbol(text, resolved)
         return resolved
 
     ticker = text[:-3] if text.endswith(".US") else text
     if ticker in _US_EXCHANGE_HINTS:
         resolved = f"{_US_EXCHANGE_HINTS[ticker]}:{ticker}"
-        _SYMBOL_CACHE[text] = resolved
+        _cache_symbol(text, resolved)
         return resolved
 
     if allow_network_lookup:
         found = _lookup_tv_exchange_symbol(ticker, market="us")
         if found:
-            _SYMBOL_CACHE[text] = found
+            _cache_symbol(text, found)
             return found
 
-    resolved = f"NASDAQ:{ticker}"
-    _SYMBOL_CACHE[text] = resolved
-    return resolved
+    # Do not cache unverified NASDAQ fallback so NYSE tickers can resolve once lookup succeeds.
+    return f"NASDAQ:{ticker}"
 
 
 def _normalize_crypto_tv_symbol(text: str) -> str:
@@ -269,9 +297,10 @@ def resolve_tv_auth_token(*, force_refresh: bool = False) -> str:
         return "unauthorized_user_token"
 
     global _TV_AUTH_CACHE
+    cache_key = f"{sid}:{sign}"
     with _TV_AUTH_LOCK:
-        token, ts = _TV_AUTH_CACHE
-        if not force_refresh and token and (time.monotonic() - ts) < 1800:
+        cached_key, token, ts = _TV_AUTH_CACHE
+        if not force_refresh and cached_key == cache_key and token and (time.monotonic() - ts) < 1800:
             return token
 
     cookie = f"sessionid={sid}" + (f"; sessionid_sign={sign}" if sign else "")
@@ -285,7 +314,7 @@ def resolve_tv_auth_token(*, force_refresh: bool = False) -> str:
         if match:
             resolved = match.group(1).strip()
             with _TV_AUTH_LOCK:
-                _TV_AUTH_CACHE = (resolved, time.monotonic())
+                _TV_AUTH_CACHE = (cache_key, resolved, time.monotonic())
             return resolved
     except Exception as exc:
         logger.warning("TradingView auth token exchange failed, using public token: %s", exc)
@@ -306,7 +335,12 @@ def _tv_unpack(raw: str) -> list[str]:
         sep = raw.find("~m~", idx + 3)
         if sep == -1:
             break
-        length = int(raw[idx + 3 : sep])
+        try:
+            length = int(raw[idx + 3 : sep])
+        except ValueError:
+            break
+        if length < 0:
+            break
         start = sep + 3
         frames.append(raw[start : start + length])
         idx = start + length
@@ -327,10 +361,18 @@ class _StdlibWsClient:
 
     def __init__(self, host: str, path: str, *, origin: str, timeout: float = 15.0) -> None:
         raw_sock = socket.create_connection((host, 443), timeout=timeout)
-        ctx = ssl.create_default_context()
-        self._sock = ctx.wrap_socket(raw_sock, server_hostname=host)
-        self._sock.settimeout(timeout)
-        self._handshake(host, path, origin)
+        self._sock: ssl.SSLSocket | None = None
+        try:
+            ctx = ssl.create_default_context()
+            self._sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+            self._sock.settimeout(timeout)
+            self._handshake(host, path, origin)
+        except Exception:
+            try:
+                (self._sock or raw_sock).close()
+            except Exception:
+                pass
+            raise
 
     def _handshake(self, host: str, path: str, origin: str) -> None:
         key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -344,6 +386,7 @@ class _StdlibWsClient:
             f"Sec-WebSocket-Key: {key}\r\n"
             f"Sec-WebSocket-Version: 13\r\n\r\n"
         )
+        assert self._sock is not None
         self._sock.sendall(req.encode("ascii"))
         header_buf = b""
         while b"\r\n\r\n" not in header_buf:
@@ -351,6 +394,8 @@ class _StdlibWsClient:
             if not chunk:
                 raise ConnectionError("TradingView WebSocket handshake closed")
             header_buf += chunk
+            if len(header_buf) > _MAX_WS_HEADER_BYTES:
+                raise ConnectionError("TradingView WebSocket handshake header too large")
         status_line = header_buf.split(b"\r\n", 1)[0].decode("latin1")
         if "101" not in status_line:
             raise ConnectionError(f"TradingView WebSocket upgrade failed: {status_line}")
@@ -385,9 +430,12 @@ class _StdlibWsClient:
         masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
         self._sock.sendall(bytes(header) + mask + masked)
 
-    def recv_text(self) -> str:
+    def recv_text(self, deadline: float | None = None) -> str:
         fragments: list[bytes] = []
+        total_bytes = 0
         while True:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("TradingView WebSocket read timed out")
             b1, b2 = self._read_exact(2)
             fin = bool(b1 & 0x80)
             opcode = b1 & 0x0F
@@ -397,6 +445,8 @@ class _StdlibWsClient:
                 length = struct.unpack("!H", self._read_exact(2))[0]
             elif length == 127:
                 length = struct.unpack("!Q", self._read_exact(8))[0]
+            if length > _MAX_WS_FRAME_BYTES or total_bytes + length > _MAX_WS_FRAME_BYTES:
+                raise ConnectionError("TradingView WebSocket frame exceeded size limit")
             mask_key = self._read_exact(4) if masked else b""
             data = self._read_exact(length)
             if masked:
@@ -409,6 +459,7 @@ class _StdlibWsClient:
             if opcode == 0xA:
                 continue
             fragments.append(data)
+            total_bytes += len(data)
             if fin:
                 return b"".join(fragments).decode("utf-8", errors="replace")
 
@@ -459,7 +510,6 @@ def fetch_tv_bars(
     sym_spec = json.dumps({"symbol": tv_symbol, "adjustment": adjust or "splits"}, separators=(",", ":"))
 
     ws = _StdlibWsClient(TV_WS_HOST, TV_WS_PATH, origin=TV_ORIGIN, timeout=timeout)
-    collected: list[list[float]] = []
     deadline = time.monotonic() + timeout
     try:
         ws.send_text(_tv_json_packet("set_auth_token", [auth_token]))
@@ -467,8 +517,9 @@ def fetch_tv_bars(
         ws.send_text(_tv_json_packet("resolve_symbol", [session_id, "sds_sym_1", f"={sym_spec}"]))
         ws.send_text(_tv_json_packet("create_series", [session_id, "sds_1", "s1", "sds_sym_1", tv_interval, count, ""]))
 
+        collected_by_ts: dict[float, list[float]] = {}
         while time.monotonic() < deadline:
-            raw = ws.recv_text()
+            raw = ws.recv_text(deadline=deadline)
             for frame in _tv_unpack(raw):
                 if frame.startswith("~h~"):
                     ws.send_text(_tv_pack(frame))
@@ -478,19 +529,22 @@ def fetch_tv_bars(
                 pkt = json.loads(frame)
                 if pkt.get("m") == "symbol_error":
                     raise RuntimeError(f"TradingView 标的无效或无权限: {tv_symbol}")
-                rows = _extract_bars_from_packet(pkt)
-                if rows:
-                    collected = rows
+                for row in _extract_bars_from_packet(pkt):
+                    if len(row) >= 6:
+                        collected_by_ts[float(row[0])] = row
                 if pkt.get("m") == "series_completed":
-                    return _rows_to_bar_dicts(collected, intraday=tv_interval not in {"1D", "1W", "1M"})
-    except EOFError:
+                    return _rows_to_bar_dicts(
+                        list(collected_by_ts.values()),
+                        intraday=tv_interval not in {"1D", "1W", "1M"},
+                    )
+    except (EOFError, TimeoutError):
         pass
     finally:
         ws.close()
 
-    if not collected:
+    if not collected_by_ts:
         raise RuntimeError(f"TradingView 未返回 {tv_symbol} ({tv_interval}) 的 K 线数据")
-    return _rows_to_bar_dicts(collected, intraday=tv_interval not in {"1D", "1W", "1M"})
+    return _rows_to_bar_dicts(list(collected_by_ts.values()), intraday=tv_interval not in {"1D", "1W", "1M"})
 
 
 def _rows_to_bar_dicts(rows: list[list[float]], *, intraday: bool) -> list[dict[str, Any]]:
@@ -533,8 +587,10 @@ def fetch_stock_tradingview(
 
     start_s = _iso_date(start)
     end_s = _iso_date(end)
-    days = max((datetime.strptime(end_s, "%Y-%m-%d") - datetime.strptime(start_s, "%Y-%m-%d")).days, 30)
-    bar_count = min(max(int(days * 1.15) + 30, 120), 2500)
+    start_dt = datetime.strptime(start_s, "%Y-%m-%d").date()
+    end_dt = datetime.strptime(end_s, "%Y-%m-%d").date()
+    span_days = max((date.today() - start_dt).days, (end_dt - start_dt).days, 30)
+    bar_count = min(max(int(span_days * 1.1) + 30, 120), 2500)
     tv_adjust = "dividends" if adjust == "hfq" else "splits"
     records = fetch_tv_bars(symbol, interval="1D", bars=bar_count, adjust=tv_adjust)
     df = pd.DataFrame(records)
@@ -565,6 +621,7 @@ def fetch_intraday_tradingview(symbol: str, *, period: str = "1m", count: int = 
     if df.empty:
         return pd.DataFrame()
     df["datetime"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
+    df.attrs["market"] = detect_tv_market(symbol)
     return df
 
 
@@ -740,7 +797,8 @@ def fetch_tv_us_metadata(limit: int = 500) -> tuple[dict[str, str], dict[str, fl
         if vals[1]:
             sector_map[ticker] = str(vals[1])
         if vals[2] is not None:
-            cap_map[ticker] = float(vals[2])
+            # Convert USD market cap into 1e8 units (亿元 / $100M) to align with wyckoff_engine thresholds.
+            cap_map[ticker] = round(float(vals[2]) / 1e8, 4)
         if vals[3] is not None:
             float_map[ticker] = float(vals[3])
     return sector_map, cap_map, float_map

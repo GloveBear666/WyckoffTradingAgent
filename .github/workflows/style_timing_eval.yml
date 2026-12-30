@@ -63,21 +63,30 @@ jobs:
 
       # 收益口径两个 horizon 各推一次;胜率口径只推一次(它不依赖 horizon)。
       - name: Evaluate T+5 forward return
+        env:
+          IN_START: ${{ github.event.inputs.start || '' }}
         run: |
-          python scripts/evaluate_style_timing.py --horizon 5 \
-            ${{ github.event.inputs.start && format('--start {0}', github.event.inputs.start) || '' }}
+          args=(--horizon 5)
+          if [ -n "${IN_START}" ]; then args+=(--start "${IN_START}"); fi
+          python scripts/evaluate_style_timing.py "${args[@]}"
 
       - name: Evaluate T+10 forward return
+        env:
+          IN_START: ${{ github.event.inputs.start || '' }}
         run: |
-          python scripts/evaluate_style_timing.py --horizon 10 \
-            ${{ github.event.inputs.start && format('--start {0}', github.event.inputs.start) || '' }}
+          args=(--horizon 10)
+          if [ -n "${IN_START}" ]; then args+=(--start "${IN_START}"); fi
+          python scripts/evaluate_style_timing.py "${args[@]}"
 
       # 胜率是第一优先级的口径,但它当前没过月内置换。--no-notify:三条推送太吵,
       # 结论看产物即可;真要盯的是它哪个月开始过置换。
       - name: Evaluate first-touch win rate
+        env:
+          IN_START: ${{ github.event.inputs.start || '' }}
         run: |
-          python scripts/evaluate_style_timing.py --value win --no-notify \
-            ${{ github.event.inputs.start && format('--start {0}', github.event.inputs.start) || '' }}
+          args=(--value win --no-notify)
+          if [ -n "${IN_START}" ]; then args+=(--start "${IN_START}"); fi
+          python scripts/evaluate_style_timing.py "${args[@]}"
 
       # 从第一天就用 error,不用 warn。姊妹 workflow(regime_forward_eval)因为 warn,
       # 连续两次定时跑什么都没留下却显示成功,藏了两周。

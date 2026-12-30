@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { CheckSquare, Loader2, Swords, XSquare } from 'lucide-react'
+import { apiFetch } from '@/lib/api-url'
 import { useAuthStore } from '@/stores/auth'
 import { usePreferences } from '@/lib/preferences'
 import { loadLLMConfigCandidates } from '@/lib/chat-agent'
@@ -525,7 +526,7 @@ async function fetchBattleStocks(targets: BattleTarget[], keys: { tradingviewSes
 async function fetchOneBattleStock(target: BattleTarget, keys: { tradingviewSessionId?: string | null }): Promise<BattleStock | null> {
   const [data, valueSnapshot] = await Promise.all([
     fetchKlineViaTradingView(target.code),
-    fetchValueSnapshotWithFetch(globalThis.fetch, target.code, keys).catch((): ValueSnapshot => ({ symbol: target.code, source: 'none', metrics: null, reason: 'not-found' })),
+    fetchValueSnapshotWithFetch((u, init) => apiFetch(u as `/api/${string}`, init), target.code, keys).catch((): ValueSnapshot => ({ symbol: target.code, source: 'none', metrics: null, reason: 'not-found' })),
   ])
   if (data.length === 0) return null
   return { ...target, data, stats: computeStrengthStats(data), valueSnapshot }

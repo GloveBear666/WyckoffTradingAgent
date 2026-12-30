@@ -78,8 +78,15 @@ export function isSafeProviderBaseUrl(raw: string, extraAllowedOrigins?: string)
     const url = new URL(raw)
     if (url.username || url.password) return false
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-    // Always block link-local cloud metadata endpoints (AWS/GCP/Azure IMDS).
-    if (/^169\.254\./.test(host) || host.startsWith('fe8') || host.startsWith('fe9') || host.startsWith('fea') || host.startsWith('feb')) {
+    // Always block link-local cloud metadata endpoints (AWS/GCP/Azure IMDS), including IPv4-mapped IPv6.
+    if (
+      /^169\.254\./.test(host)
+      || /^::ffff:(?:169\.254\.|a9fe:)/.test(host)
+      || host.startsWith('fe8')
+      || host.startsWith('fe9')
+      || host.startsWith('fea')
+      || host.startsWith('feb')
+    ) {
       return false
     }
     const explicitlyAllowed = parseExtraOrigins(extraAllowedOrigins).has(url.origin)
@@ -87,7 +94,15 @@ export function isSafeProviderBaseUrl(raw: string, extraAllowedOrigins?: string)
       return ['https:', 'http:'].includes(url.protocol) && Boolean(host)
     }
     if (url.protocol !== 'https:' || (url.port && url.port !== '443')) return false
-    if (host === 'localhost' || host.endsWith('.localhost') || host === '::1' || host === '0:0:0:0:0:0:0:1') return false
+    if (
+      host === 'localhost'
+      || host.endsWith('.localhost')
+      || host === '::1'
+      || host === '::'
+      || host === '0:0:0:0:0:0:0:0'
+      || host === '0:0:0:0:0:0:0:1'
+      || host.startsWith('::ffff:')
+    ) return false
     if (/^(10\.|127\.|192\.168\.)/.test(host)) return false
     const match = host.match(/^172\.(\d{1,3})\./)
     if (match && Number(match[1]) >= 16 && Number(match[1]) <= 31) return false

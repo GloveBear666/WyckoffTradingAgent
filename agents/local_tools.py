@@ -18,12 +18,12 @@ MAX_AGENT_TEXT_WRITE_BYTES = 2 * 1024 * 1024
 
 
 def exec_command(command: str, timeout: int = 30, cwd: str = "", tool_context: Any = None) -> dict:
-    args = validate_agent_command(command)
-    if isinstance(args, dict):
-        return args
     workdir = _command_cwd(cwd)
     if isinstance(workdir, dict):
         return workdir
+    args = validate_agent_command(command, cwd=workdir)
+    if isinstance(args, dict):
+        return args
 
     timeout = max(1, min(int(timeout), 120))
     try:

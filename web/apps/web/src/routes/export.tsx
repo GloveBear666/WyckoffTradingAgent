@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Download, FileSpreadsheet, Loader2, Package } from 'lucide-react'
 import { StockSearchBox, matchesSelectedQuery, useStockSearch, type StockSearchController } from '@/components/stock-search-box'
+import { apiFetch } from '@/lib/api-url'
 import { usePreferences } from '@/lib/preferences'
 import { resolveStockQuery } from '@/lib/market-search'
 import {
@@ -372,13 +373,15 @@ function ColumnPicker(props: {
   )
 }
 
-async function fetchDataset(_apiKey: string, symbol: string, days: number, _endOffset: number, adjust: ExportAdjust): Promise<ExportDataset> {
+async function fetchDataset(_apiKey: string, symbol: string, days: number, endOffset: number, adjust: ExportAdjust): Promise<ExportDataset> {
   const tvAdjust = adjust === 'hfq' ? 'dividends' : 'splits'
-  const params = new URLSearchParams({ symbol, interval: '1D', bars: String(days), adjust: tvAdjust })
-  const resp = await fetch(`/api/market/klines?${params}`)
+  const offset = Math.max(Math.trunc(endOffset) || 0, 0)
+  const totalBars = Math.min(Math.max(days, 1) + offset, 2500)
+  const params = new URLSearchParams({ symbol, interval: '1D', bars: String(totalBars), adjust: tvAdjust })
+  const resp = await apiFetch(`/api/market/klines?${params}`)
   if (!resp.ok) throw new Error(`TradingView ${resp.status}: ${(await resp.text()).slice(0, 180)}`)
   const payload = (await resp.json()) as { data?: Array<{ date: string; open: number; high: number; low: number; close: number; volume: number }> }
-  const rawRows: ExportRow[] = (payload.data || []).map((row) => ({
+  const allRows: ExportRow[] = (payload.data || []).map((row) => ({
     date: row.date,
     open: Number(row.open || 0),
     high: Number(row.high || 0),
@@ -386,6 +389,7 @@ async function fetchDataset(_apiKey: string, symbol: string, days: number, _endO
     close: Number(row.close || 0),
     volume: Number(row.volume || 0),
   }))
+  const rawRows = offset > 0 ? allRows.slice(0, Math.max(allRows.length - offset, 0)).slice(-days) : allRows.slice(-days)
   if (!rawRows.length) throw new Error('no data')
   return { symbol, fileStem: safeStem(symbol), rawRows, enhancedRows: buildEnhancedRows(rawRows) }
 }

@@ -83,12 +83,6 @@ importers:
 
   apps/web:
     dependencies:
-      '@ai-sdk/anthropic':
-        specifier: ^3.0.84
-        version: 3.0.84(zod@3.25.76)
-      '@ai-sdk/openai':
-        specifier: ^3.0.71
-        version: 3.0.71(zod@3.25.76)
       '@ai-sdk/react':
         specifier: ^3.0.236
         version: 3.0.236(react@19.2.8)(zod@3.25.76)

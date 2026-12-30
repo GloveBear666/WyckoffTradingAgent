@@ -46,15 +46,18 @@ export type Env = {
 
 export type RuntimeReadinessCheck = (env: Env) => string[]
 
-const LOCAL_DEV_ORIGINS = [
+const SELFHOST_LOCAL_ORIGINS = [
+  'http://localhost:8787',
+  'http://127.0.0.1:8787',
+]
+
+const DEV_VITE_ORIGINS = [
   'http://localhost:5173',
   'http://localhost:5174',
   'http://localhost:5175',
-  'http://localhost:8787',
   'http://127.0.0.1:5173',
   'http://127.0.0.1:5174',
   'http://127.0.0.1:5175',
-  'http://127.0.0.1:8787',
 ]
 
 function parseAllowedOrigins(raw?: string): Set<string> {
@@ -72,7 +75,9 @@ function parseAllowedOrigins(raw?: string): Set<string> {
 }
 
 export function isAllowedCorsOrigin(origin: string, configuredOrigins?: string): boolean {
-  if (LOCAL_DEV_ORIGINS.includes(origin)) return true
+  if (SELFHOST_LOCAL_ORIGINS.includes(origin)) return true
+  const isProd = typeof process !== 'undefined' && process.env?.NODE_ENV === 'production'
+  if (!isProd && DEV_VITE_ORIGINS.includes(origin)) return true
   const extra = parseAllowedOrigins(configuredOrigins)
   return extra.has(origin)
 }

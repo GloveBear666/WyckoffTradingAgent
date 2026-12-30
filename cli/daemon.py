@@ -108,7 +108,7 @@ def run_due_schedules(last_check_at: datetime | None, now: datetime) -> datetime
     """跑本轮到期任务，返回新的检查时间戳。"""
     from cli.approval_queue import expire_stale
     from cli.headless import run_once
-    from cli.scheduler import due_schedules, load_schedules, save_schedules
+    from cli.scheduler import due_schedules, load_schedules, save_schedules, schedules_lock
 
     expired = expire_stale()
     if expired:
@@ -119,18 +119,25 @@ def run_due_schedules(last_check_at: datetime | None, now: datetime) -> datetime
     if not due:
         return now
 
+    updates: dict[str, tuple[str, str, str]] = {}
     for sched, minute_key in due:
-        sched.last_fired = minute_key
         logger.info("firing schedule %s (%s)", sched.id, sched.name)
         result = run_once(sched.action, source="daemon", schedule_id=sched.id)
-        sched.last_status = "ok" if result.ok else "failed"
-        sched.last_error = "" if result.ok else result.error[:500]
+        last_status = "ok" if result.ok else "failed"
+        last_error = "" if result.ok else result.error[:500]
+        updates[sched.id] = (minute_key, last_status, last_error)
         if result.queued:
             logger.info("schedule %s queued %d approvals", sched.id, len(result.queued))
         if not result.ok:
             logger.warning("schedule %s failed: %s", sched.id, result.error)
 
-    save_schedules(schedules)
+    with schedules_lock():
+        latest = load_schedules()
+        for item in latest:
+            patch = updates.get(item.id)
+            if patch is not None:
+                item.last_fired, item.last_status, item.last_error = patch
+        save_schedules(latest)
     return now
 
 

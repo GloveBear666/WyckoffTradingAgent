@@ -7,22 +7,36 @@ import re
 _CN_RE = re.compile(r"^\d{6}$")
 _HK_RE = re.compile(r"^(\d{1,5})\.HK$")
 _US_BASE_RE = re.compile(r"^[A-Z][A-Z0-9.-]{0,15}$")
+_TV_QUALIFIED_RE = re.compile(r"^[A-Z0-9_]{2,16}:[A-Z0-9._-]{1,24}$")
+_CRYPTO_KNOWN = frozenset({"BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "DOT", "LINK", "LTC", "SUI", "TON"})
+
+
+def _is_crypto_token(text: str) -> bool:
+    if text.endswith((".CRYPTO", "-USD", "-USDT")) or "/" in text:
+        return True
+    if text in _CRYPTO_KNOWN:
+        return True
+    return len(text) >= 6 and text.endswith(("USDT", "USDC", "BUSD"))
 
 
 def normalize_portfolio_code(raw: str) -> str:
     """把用户/Agent 输入收成持仓账本规范码；无法识别时返回空串。
 
-    不接受裸 1–5 位数字（会与残缺 A 股码混淆）；港股必须带 ``.HK``。
-    裸美股 ticker（如 ``AAPL``）会补成 ``AAPL.US``。
+    支持：A 股 6 位、港股 NNNNN.HK、美股 TICKER.US、TradingView 完整代码（NASDAQ:AAPL / BINANCE:BTCUSDT）
+    及加密货币代码（BTC / BTCUSDT / BTC-USD / BTCUSDT.CRYPTO）。
     """
     text = str(raw or "").strip().upper()
     if not text:
         return ""
+    if _TV_QUALIFIED_RE.fullmatch(text):
+        return text
     if _CN_RE.fullmatch(text):
         return text
     hk = _HK_RE.fullmatch(text)
     if hk:
         return f"{hk.group(1).zfill(5)}.HK"
+    if _is_crypto_token(text):
+        return text
     if text.endswith(".US"):
         base = text[:-3]
         return text if _US_BASE_RE.fullmatch(base) else ""
@@ -46,7 +60,7 @@ def portfolio_lot_size(code: str) -> int:
     1) 跌破止损却不强制 EXIT；2) HOLD 的 is_holding=False 使止损落库被跳过。
     """
     text = str(code or "").strip().upper()
-    if text.endswith((".HK", ".US")):
+    if ":" in text or text.endswith((".HK", ".US", ".CRYPTO")) or _is_crypto_token(text):
         return 1
     return 100
 

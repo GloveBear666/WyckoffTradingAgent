@@ -16,6 +16,8 @@ type MarketBindings = { Bindings: Env; Variables: { auth: AuthContext } }
 
 export const marketRoutes = new Hono<MarketBindings>()
 
+marketRoutes.use('*', authMiddleware)
+
 async function resolveTvAuth(env: Env, userId?: string): Promise<TradingViewAuthConfig> {
   const settings = isSelfHostMode(env) ? await loadSelfHostSettings(env, userId || 'selfhost-local') : {}
   return {
@@ -85,7 +87,7 @@ marketRoutes.get('/klines', async (c) => {
   }
 })
 
-marketRoutes.post('/test', authMiddleware, async (c) => {
+marketRoutes.post('/test', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as {
     tradingview_session_id?: string
     tradingview_session_id_sign?: string

@@ -79,5 +79,8 @@ def _post_telegram_chunk(url: str, payload: dict, proxies: dict[str, str] | None
         print(f"[telegram] 推送失败: status={resp.status_code}, body={resp.text[:200]}")
         return False
     except Exception as e:
-        print(f"[telegram] 推送异常: {e}")
+        import re
+
+        safe_err = re.sub(r"/bot[^/\s]+/", "/bot***REDACTED***/", str(e))
+        print(f"[telegram] 推送异常: {safe_err}")
         return False

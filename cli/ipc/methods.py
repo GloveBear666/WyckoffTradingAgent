@@ -1025,8 +1025,15 @@ def model_add(params: dict[str, Any]) -> Iterator[Event]:
         raise MethodError("invalid_params", "缺少模型名")
     if not api_key:
         raise MethodError("invalid_params", "缺少 API Key")
-    if thinking_level and thinking_level not in {"off", "low", "high", "max"}:
-        raise MethodError("invalid_params", "DeepSeek 思考强度必须是 off/low/high/max")
+    allowed_thinking = {
+        "deepseek": {"off", "low", "high", "max"},
+        "gemini": {"off", "minimal", "low", "medium", "high", "max"},
+        "muse": {"off", "minimal", "low", "medium", "high", "xhigh", "max"},
+    }
+    if thinking_level:
+        valid_levels = allowed_thinking.get(provider_name, {"off", "low", "medium", "high", "max"})
+        if thinking_level not in valid_levels:
+            raise MethodError("invalid_params", f"{provider_name} 思考强度必须是 {'/'.join(sorted(valid_levels))}")
 
     save_model_entry(
         {
@@ -1035,7 +1042,7 @@ def model_add(params: dict[str, Any]) -> Iterator[Event]:
             "model": model,
             "api_key": api_key,
             "base_url": base_url,
-            "thinking_level": thinking_level if provider_name == "deepseek" else "",
+            "thinking_level": thinking_level if provider_name in allowed_thinking else "",
         }
     )
     _reload_desktop_session()

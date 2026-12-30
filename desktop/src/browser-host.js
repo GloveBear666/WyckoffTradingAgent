@@ -52,6 +52,8 @@ class BrowserHost {
     // host resolver，解析结果进同一份 DNS 缓存。用 Node 的 dns.lookup 校验
     // 等于「各自解析一次」，短 TTL 域名可以在两次解析之间把地址换成内网。
     this.session = wc.session
+    wc.session.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+    wc.session.setPermissionCheckHandler(() => false)
     wc.session.webRequest.onBeforeRequest((details, callback) => {
       // 只放行 http(s)。以前对其他 scheme 一律 callback({})，等于把 file:
       // about: blob: data: 全放过 —— 这个视图没有 preload、开了 sandbox，
@@ -211,12 +213,13 @@ class BrowserHost {
       res.writeHead(code, { 'content-type': 'application/json' })
       res.end(JSON.stringify(body))
     }
-    // 常量时间比较，避免用响应时间猜 token。
-    const supplied = String(req.headers['x-wyckoff-token'] || '')
-    const expected = this.token
+    // 常量时间比较，避免用响应时间猜 token；按 UTF-8 字节长度比对避免非 ASCII 字符抛 RangeError。
+    const suppliedBuf = Buffer.from(String(req.headers['x-wyckoff-token'] || ''), 'utf8')
+    const expectedBuf = Buffer.from(String(this.token || ''), 'utf8')
     const same =
-      supplied.length === expected.length &&
-      crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))
+      suppliedBuf.length === expectedBuf.length &&
+      expectedBuf.length > 0 &&
+      crypto.timingSafeEqual(suppliedBuf, expectedBuf)
     if (!same) return send(403, { error: 'forbidden' })
     if (req.method !== 'POST') return send(405, { error: 'method not allowed' })
 

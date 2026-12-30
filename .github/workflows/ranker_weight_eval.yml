@@ -56,10 +56,13 @@ jobs:
           pip install -e .
 
       - name: Evaluate ranker weight
+        env:
+          IN_HORIZON: ${{ github.event.inputs.horizon || '10' }}
+          IN_START: ${{ github.event.inputs.start || '2025-01-01' }}
         run: |
           python scripts/evaluate_ranker_weight.py \
-            --horizon "${{ github.event.inputs.horizon || '10' }}" \
-            --start "${{ github.event.inputs.start || '2025-01-01' }}"
+            --horizon "${IN_HORIZON}" \
+            --start "${IN_START}"
 
       - name: Upload evidence
         uses: actions/upload-artifact@v7

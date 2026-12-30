@@ -47,7 +47,10 @@ def _prepares_logs(job: dict[str, Any]) -> bool:
 
 
 def _has_direct_input_interpolation(job: dict[str, Any]) -> bool:
-    return any("${{ inputs." in str(step.get("run", "")) for step in _steps(job))
+    return any(
+        "${{ inputs." in str(step.get("run", "")) or "${{ github.event.inputs." in str(step.get("run", ""))
+        for step in _steps(job)
+    )
 
 
 # 官方 action 的最低大版本。

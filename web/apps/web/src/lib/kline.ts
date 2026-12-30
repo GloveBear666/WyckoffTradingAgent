@@ -1,7 +1,7 @@
 import { buildKlineDataQuality, isSupportedKlineCode, normalizePortfolioCode } from '@wyckoff/shared'
 import type { KlineDataQuality, KlineRow } from '@wyckoff/shared'
 
-import { apiUrl } from './api-url'
+import { apiFetch } from './api-url'
 import { isSelfHostWeb, supabase } from './supabase'
 
 export async function fetchKlineViaTradingView(code: string, bars = 320, interval = '1D'): Promise<KlineRow[]> {
@@ -10,7 +10,7 @@ export async function fetchKlineViaTradingView(code: string, bars = 320, interva
   }
   const symbol = normalizePortfolioCode(code) || code.trim().toUpperCase()
   const params = new URLSearchParams({ symbol, interval, bars: String(bars) })
-  const resp = await fetch(apiUrl(`/api/market/klines?${params}`))
+  const resp = await apiFetch(`/api/market/klines?${params}`)
   const payload = (await resp.json().catch(() => null)) as { data?: KlineRow[]; error?: string } | null
   if (!resp.ok) {
     throw new Error(payload?.error || `TradingView K线拉取失败 (${resp.status})`)
@@ -34,7 +34,7 @@ export async function getUserDataKeys(userId: string): Promise<{
   tradingviewSessionId: string | null
 }> {
   if (isSelfHostWeb) {
-    const resp = await fetch(apiUrl('/api/settings')).catch(() => null)
+    const resp = await apiFetch('/api/settings').catch(() => null)
     const data = resp?.ok ? ((await resp.json().catch(() => ({}))) as Record<string, unknown>) : {}
     return {
       tradingviewSessionId: String(data.tradingview_session_id || '').trim() || 'public',

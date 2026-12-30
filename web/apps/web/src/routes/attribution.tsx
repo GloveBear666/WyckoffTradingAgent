@@ -816,7 +816,7 @@ function LockedView() {
     <div className="h-full p-6">
       <div className="rounded-lg border border-border bg-card p-6">
         <h1 className="text-xl font-semibold">策略归因报告</h1>
-        <p className="mt-2 text-sm text-muted-foreground">该视图仅对星球会员开放。</p>
+        <p className="mt-2 text-sm text-muted-foreground">该视图仅在配置远端 Supabase 后可用。</p>
       </div>
     </div>
   )

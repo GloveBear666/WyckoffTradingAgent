@@ -248,7 +248,10 @@ class PythonBridge {
       reason: 'crashed',
       detail: `python exited (code=${code}, signal=${signal}), restart #${this.restarts}`
     })
-    setTimeout(() => this.start(), RESTART_DELAY_MS)
+    clearTimeout(this.restartTimer)
+    this.restartTimer = setTimeout(() => {
+      if (!this.stopping) this.start()
+    }, RESTART_DELAY_MS)
   }
 
   failPending (code, message) {
@@ -315,6 +318,7 @@ class PythonBridge {
 
   stop () {
     this.stopping = true
+    clearTimeout(this.restartTimer)
     const child = this.child
     // Nothing to reap. Guarding on `stopping` instead would skip the kill on a
     // restart (stop→start), leaving the old process alive.
@@ -402,7 +406,10 @@ class PythonBridge {
     }
     // Give a live child a moment to exit before respawning; a dead/never-started
     // one loses nothing by the same short wait.
-    setTimeout(() => this.start(), RESTART_DELAY_MS)
+    clearTimeout(this.restartTimer)
+    this.restartTimer = setTimeout(() => {
+      if (!this.stopping) this.start()
+    }, RESTART_DELAY_MS)
   }
 
   status (payload) {

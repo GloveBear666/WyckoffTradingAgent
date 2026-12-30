@@ -181,7 +181,12 @@ def import_file(source: str, user_id: str = "") -> Artifact:
 
     导入也要分区：否则 Alice 拖进来的文件会出现在 Bob 的报告库里。
     """
-    src = Path(source).expanduser()
+    from agents.tool_security import validate_agent_path
+
+    checked = validate_agent_path(source, for_write=False)
+    if isinstance(checked, dict):
+        raise ArtifactError("forbidden", str(checked.get("error") or "禁止导入该路径文件"))
+    src = checked
     if not src.is_file():
         raise ArtifactError("not_found", f"找不到文件: {source}")
     kind = kind_for(src)
@@ -208,9 +213,14 @@ def import_file(source: str, user_id: str = "") -> Artifact:
     # 流式复制，避免先把整个文件读进常驻 IPC 进程的内存。
     shutil.copy2(src, target)
     stat = target.stat()
+    reports_root = _store.reports_dir().resolve()
+    try:
+        rel_path = str(target.resolve().relative_to(reports_root))
+    except ValueError:
+        rel_path = str(target.relative_to(root))
     return Artifact(
         name=target.name,
-        rel_path=str(target.relative_to(root)),
+        rel_path=rel_path,
         kind=kind_for(target),
         size=stat.st_size,
         modified_at=stat.st_mtime,

@@ -14,7 +14,17 @@ import {
   resolveOfficialDeepSeekModel,
   type DeepSeekReasoningLevel,
 } from '@wyckoff/shared'
+import { apiUrl, getSelfHostAuthToken } from './api-url'
 import type { LLMConfig } from './chat-agent'
+
+function llmProxyUrl(path: `/api/${string}`): string {
+  return import.meta.env?.VITE_API_URL?.trim() ? apiUrl(path) : path
+}
+
+function selfHostProxyHeaders(): Record<string, string> {
+  const token = getSelfHostAuthToken()
+  return token ? { 'X-Selfhost-Token': token } : {}
+}
 
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
@@ -264,11 +274,12 @@ function buildStreamRequest(
   const omitTemperature = officialDeepSeek || Object.keys(openAiReasoning).length > 0
   const maxTokens = opts.maxTokens ?? (officialGemini ? GEMINI_REPORT_MAX_OUTPUT_TOKENS : officialMuse ? MUSE_REPORT_MAX_OUTPUT_TOKENS : officialDeepSeek ? DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS : 16_384)
   return {
-    url: '/api/llm-proxy/chat/completions',
+    url: llmProxyUrl('/api/llm-proxy/chat/completions'),
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${config.api_key}`,
       'X-Target-URL': config.base_url,
+      ...selfHostProxyHeaders(),
     },
     body: JSON.stringify({
       model: resolved.model,
@@ -305,12 +316,13 @@ function buildAnthropicRequest(
     ? Math.max(opts.maxTokens ?? 32_768, budgetTokens + 8192)
     : opts.maxTokens ?? 16_384
   return {
-    url: '/api/llm-proxy/v1/messages',
+    url: llmProxyUrl('/api/llm-proxy/v1/messages'),
     headers: {
       'Content-Type': 'application/json',
       'x-api-key': config.api_key,
       'anthropic-version': '2023-06-01',
       'X-Target-URL': config.base_url,
+      ...selfHostProxyHeaders(),
     },
     body: JSON.stringify({
       model: config.model,

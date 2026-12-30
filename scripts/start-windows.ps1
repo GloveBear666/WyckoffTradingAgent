@@ -126,7 +126,7 @@ if ($Dev) {
   $env:HOST = $BindHost
   $env:PORT = "$ActivePort"
   $env:VITE_SELFHOST = 'true'
-  $apiProc = Start-Process -FilePath 'node' -ArgumentList $ApiDistEntry -WorkingDirectory $RepoRoot -PassThru -NoNewWindow
+  $apiProc = Start-Process -FilePath 'node' -ArgumentList "`"$ApiDistEntry`"" -WorkingDirectory $RepoRoot -PassThru -NoNewWindow
   try {
     if (-not $NoBrowser) {
       Start-Job -ScriptBlock {

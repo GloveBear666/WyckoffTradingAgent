@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import pathlib
 import re
 import shlex
@@ -116,7 +117,20 @@ _READ_ONLY_COMMANDS = {
     "perl",
     "php",
 }
-_MUTATING_FLAGS = {"--delete", "--exec", "--execdir", "--in-place", "-delete", "-exec", "-execdir", "-f", "-i"}
+_MUTATING_FLAGS = {
+    "--delete",
+    "--exec",
+    "--execdir",
+    "--in-place",
+    "--output",
+    "--pre",
+    "-delete",
+    "-exec",
+    "-execdir",
+    "-f",
+    "-i",
+    "-o",
+}
 _SHELL_META_RE = re.compile(r"[\n\r;&|<>`]|(?<!\\)\$\(")
 _SAFE_WRITE_SUFFIXES = {
     ".csv",
@@ -168,6 +182,14 @@ def _is_under_path(path: pathlib.Path, root: pathlib.Path) -> bool:
         return False
 
 
+def _blocked_system_roots() -> tuple[pathlib.Path, ...]:
+    if os.name == "nt":
+        win_dir = pathlib.Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        prog_data = pathlib.Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+        return _BLOCKED_SYSTEM_ROOTS + (win_dir, prog_data)
+    return _BLOCKED_SYSTEM_ROOTS
+
+
 def validate_agent_path(path: str, *, for_write: bool = False) -> pathlib.Path | dict:
     if not path or not str(path).strip():
         return security_error("文件路径不能为空")
@@ -182,7 +204,7 @@ def validate_agent_path(path: str, *, for_write: bool = False) -> pathlib.Path |
     name = p.name.lower()
     allowed_wyckoff_path = _is_allowed_wyckoff_path(parts)
 
-    if any(_is_under_path(p, root) for root in _BLOCKED_SYSTEM_ROOTS):
+    if any(_is_under_path(p, root) for root in _blocked_system_roots()):
         return security_error("禁止访问系统目录")
     if _is_under_path(p, pathlib.Path.home().expanduser() / "Library"):
         return security_error("禁止访问用户 Library 配置目录")
@@ -203,22 +225,48 @@ def validate_agent_path(path: str, *, for_write: bool = False) -> pathlib.Path |
     return p
 
 
-def _check_inline_interpreter_args(executable: str, rest_args: list[str]) -> dict | None:
-    """Block interpreters from running arbitrary code, whether inline (-c/-e) or via a script file.
+_SAFE_INTERPRETER_FLAGS = frozenset({"--version", "-V"})
 
-    Interpreters ignore file extensions, so allowing e.g. ``python notes.txt`` would let an
-    agent bypass the write_file suffix allowlist by writing code into a "safe" text file and
-    then executing it as a script. Only flag-only invocations (e.g. ``python --version``) pass.
-    """
-    if any(arg in {"-c", "-e"} for arg in rest_args):
-        return security_error("禁止通过 Agent 执行内联代码")
+
+def _check_inline_interpreter_args(executable: str, rest_args: list[str]) -> dict | None:
+    """Block interpreters from running arbitrary code via flags (-c/--eval/-p/-m/-r/-E) or scripts."""
     for arg in rest_args:
-        if not arg.startswith("-"):
-            return security_error(f"禁止通过 Agent 使用 {executable} 执行脚本文件")
+        if arg not in _SAFE_INTERPRETER_FLAGS:
+            return security_error(f"禁止通过 Agent 使用 {executable} 执行代码或脚本")
     return None
 
 
-def validate_agent_command(command: str) -> list[str] | dict:
+def _looks_like_path_arg(arg: str, base_dir: pathlib.Path) -> bool:
+    if not arg or arg.startswith("-"):
+        return False
+    if any(sep in arg for sep in ("/", "\\", "..")) or arg.startswith(("~", ".")):
+        return True
+    try:
+        return (base_dir / arg).exists()
+    except OSError:
+        return False
+
+
+def _validate_command_arg(executable: str, arg: str, base_dir: pathlib.Path) -> dict | None:
+    flag_head = arg.split("=", 1)[0].lower()
+    if flag_head in _MUTATING_FLAGS or (executable == "sort" and arg.startswith("-o")):
+        return security_error("禁止通过 Agent 使用可能修改文件或派生命令的参数")
+    lowered = arg.lower()
+    touches_wyckoff = ".wyckoff" in lowered and not any(
+        f".wyckoff/{subdir}" in lowered or f".wyckoff\\{subdir}" in lowered for subdir in _ALLOWED_WYCKOFF_SUBDIRS
+    )
+    if SENSITIVE_KEY_RE.search(arg) or ".ssh" in lowered or ".env" in lowered or touches_wyckoff:
+        return security_error(f"命令参数疑似访问凭据、会话或密钥。{_SECRET_FILE_HINT}")
+    if _looks_like_path_arg(arg, base_dir):
+        candidate = pathlib.Path(arg).expanduser()
+        target = candidate if candidate.is_absolute() else base_dir / candidate
+        checked = validate_agent_path(str(target), for_write=False)
+        if isinstance(checked, dict):
+            return checked
+    return None
+
+
+def validate_agent_command(command: str, *, cwd: str | pathlib.Path | None = None) -> list[str] | dict:
     raw = str(command or "").strip()
     if not raw:
         return security_error("命令不能为空")
@@ -243,13 +291,9 @@ def validate_agent_command(command: str) -> list[str] | dict:
         inline_error = _check_inline_interpreter_args(executable, args[1:])
         if inline_error is not None:
             return inline_error
-    if any(arg.split("=", 1)[0].lower() in _MUTATING_FLAGS for arg in args[1:]):
-        return security_error("禁止通过 Agent 使用可能修改文件的命令参数")
+    base_dir = pathlib.Path(cwd).expanduser().resolve() if cwd else pathlib.Path.home().expanduser().resolve()
     for arg in args[1:]:
-        lowered = arg.lower()
-        touches_wyckoff_config = ".wyckoff" in lowered and not any(
-            f".wyckoff/{subdir}" in lowered for subdir in _ALLOWED_WYCKOFF_SUBDIRS
-        )
-        if SENSITIVE_KEY_RE.search(arg) or ".ssh" in lowered or ".env" in lowered or touches_wyckoff_config:
-            return security_error(f"命令参数疑似访问凭据、会话或密钥。{_SECRET_FILE_HINT}")
+        err = _validate_command_arg(executable, arg, base_dir)
+        if err is not None:
+            return err
     return args

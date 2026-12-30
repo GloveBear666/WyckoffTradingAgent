@@ -32,13 +32,46 @@ settingsRoutes.get('/', async (c) => {
   return c.json(settings)
 })
 
+const SHORT_STR = z.string().max(256)
+const SECRET_STR = z.string().max(1024)
+const CUSTOM_PROVIDER_SCHEMA = z.record(z.string().max(64), z.record(z.string().max(64), z.string().max(1024)))
+const SELFHOST_SETTINGS_SCHEMA = z.object({
+  user_id: SHORT_STR.optional(),
+  chat_provider: SHORT_STR.optional(),
+  reasoning_effort: z.enum(['low', 'medium', 'high', 'max']).optional(),
+  gemini_api_key: SECRET_STR.optional(),
+  gemini_model: SHORT_STR.optional(),
+  gemini_base_url: SHORT_STR.optional(),
+  muse_api_key: SECRET_STR.optional(),
+  muse_model: SHORT_STR.optional(),
+  muse_base_url: SHORT_STR.optional(),
+  openai_api_key: SECRET_STR.optional(),
+  openai_model: SHORT_STR.optional(),
+  openai_base_url: SHORT_STR.optional(),
+  deepseek_api_key: SECRET_STR.optional(),
+  deepseek_model: SHORT_STR.optional(),
+  deepseek_base_url: SHORT_STR.optional(),
+  anthropic_api_key: SECRET_STR.optional(),
+  anthropic_model: SHORT_STR.optional(),
+  anthropic_base_url: SHORT_STR.optional(),
+  custom_providers: z.union([CUSTOM_PROVIDER_SCHEMA, z.string().max(16_384)]).optional(),
+  tradingview_session_id: SECRET_STR.optional(),
+  tradingview_session_id_sign: SECRET_STR.optional(),
+  feishu_webhook: SECRET_STR.optional(),
+  wecom_webhook: SECRET_STR.optional(),
+  dingtalk_webhook: SECRET_STR.optional(),
+  tg_bot_token: SECRET_STR.optional(),
+  tg_chat_id: SHORT_STR.optional(),
+}).strip()
+
 settingsRoutes.put('/', async (c) => {
   if (!isSelfHostMode(c.env)) return c.json({ message: 'Use Supabase user_settings when Supabase is configured' })
-  const body = await c.req.json<Record<string, unknown>>().catch(() => null)
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+  const raw = await c.req.json<Record<string, unknown>>().catch(() => null)
+  const parsed = SELFHOST_SETTINGS_SCHEMA.safeParse(raw)
+  if (!parsed.success) {
     return c.json({ error: 'Invalid settings payload' }, 400)
   }
-  const saved = await saveSelfHostSettings(c.env, c.get('auth').userId, body)
+  const saved = await saveSelfHostSettings(c.env, c.get('auth').userId, parsed.data)
   return c.json(saved)
 })
 
@@ -174,7 +207,9 @@ export async function fetchProviderModels(
     headers.Authorization = `Bearer ${apiKey}`
   }
 
-  const resp = await fetcher(url, { headers, redirect: 'manual', signal: signal ?? AbortSignal.timeout(12_000) })
+  const timeout = AbortSignal.timeout(12_000)
+  const effectiveSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const resp = await fetcher(url, { headers, redirect: 'manual', signal: effectiveSignal })
   if (!resp.ok) {
     throw new Error(`拉取模型列表失败 (HTTP ${resp.status})`)
   }
@@ -246,7 +281,8 @@ function allowedProviderBaseUrl(provider: Provider, raw: string, extraAllowedOri
 
 function providerModel(config: Required<ModelTestConfig>) {
   if (config.provider === 'anthropic') {
-    return createAnthropic({ apiKey: config.api_key, baseURL: config.base_url }).chat(config.model)
+    const anthropicFetch: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, { ...init, redirect: 'manual' })
+    return createAnthropic({ apiKey: config.api_key, baseURL: config.base_url, fetch: anthropicFetch }).chat(config.model)
   }
   const resolved = resolveOfficialDeepSeekModel(config.provider, config.model, config.base_url)
   const fetchImpl: typeof globalThis.fetch = async (input, init) => {

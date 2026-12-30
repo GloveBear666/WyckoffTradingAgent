@@ -60,8 +60,10 @@ jobs:
           pip install -e .
 
       - name: Evaluate Wyckoff purity
+        env:
+          IN_START: ${{ github.event.inputs.start || '2024-08-01' }}
         run: |
-          python scripts/evaluate_wyckoff_purity.py --start "${{ github.event.inputs.start || '2024-08-01' }}"
+          python scripts/evaluate_wyckoff_purity.py --start "${IN_START}"
 
       - name: Upload evidence
         uses: actions/upload-artifact@v7

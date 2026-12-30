@@ -99,11 +99,13 @@ jobs:
           echo "TRACE_DIR=${TRACE_DIR}" >> "$GITHUB_ENV"
 
       - name: Evaluate gate alpha
+        env:
+          IN_HORIZON: ${{ github.event.inputs.horizon || '5' }}
         run: |
           # trace 取不到就不传 --trace-dir,脚本跳过 L3 那一节继续跑题材层与止损层。
           # 那一节是增量,不该让它的缺失拖挂整个任务。
           python scripts/evaluate_gate_alpha.py \
-            --horizon "${{ github.event.inputs.horizon || '5' }}" \
+            --horizon "${IN_HORIZON}" \
             --trace-dir "${TRACE_DIR:-}"
 
       - name: Upload evidence

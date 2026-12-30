@@ -52,10 +52,13 @@ jobs:
           pip install -e .
 
       - name: Evaluate regime forward returns
+        env:
+          IN_HORIZON: ${{ github.event.inputs.horizon || '5' }}
+          IN_INDEX: ${{ github.event.inputs.index || '000001' }}
         run: |
           python scripts/evaluate_regime_forward.py \
-            --horizon "${{ github.event.inputs.horizon || '5' }}" \
-            --index "${{ github.event.inputs.index || '000001' }}"
+            --horizon "${IN_HORIZON}" \
+            --index "${IN_INDEX}"
 
       # 定时跑连续两次(08-22、08-29)都只留下 ##[warning]No files were found,
       # 手动 dispatch 却每次都有产物 —— 同一份 workflow、同一条已解析命令

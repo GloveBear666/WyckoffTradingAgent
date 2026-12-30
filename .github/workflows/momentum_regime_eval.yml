@@ -68,10 +68,13 @@ jobs:
       # H=10 与 H=5 一起跑：季度符号在两个持有期上一致，才说明结论不是持有期挑出来的。
       # 脚本内部复用同一份行情，多加一个 horizon 不会重复取数。
       - name: Evaluate momentum regime
+        env:
+          IN_HORIZON: ${{ github.event.inputs.horizon || '10,5' }}
+          IN_START: ${{ github.event.inputs.start || '2024-01-01' }}
         run: |
           python scripts/evaluate_momentum_regime.py \
-            --horizon "${{ github.event.inputs.horizon || '10,5' }}" \
-            --start "${{ github.event.inputs.start || '2024-01-01' }}"
+            --horizon "${IN_HORIZON}" \
+            --start "${IN_START}"
 
       - name: Upload evidence
         uses: actions/upload-artifact@v7
