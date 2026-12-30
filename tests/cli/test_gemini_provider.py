@@ -65,7 +65,8 @@ def test_build_contents_batches_parallel_tool_responses():
 def test_thinking_config_distinguishes_gemini_3_and_25():
     cfg3 = build_gemini_thinking_config("gemini-3-pro-preview", "high")
     assert cfg3 is not None
-    assert getattr(cfg3, "thinking_level", None) == "high"
+    level = getattr(cfg3, "thinking_level", None)
+    assert str(getattr(level, "value", level)).upper() == "HIGH"
     assert getattr(cfg3, "thinking_budget", None) is None
 
     cfg25 = build_gemini_thinking_config("gemini-2.5-flash", "low")
