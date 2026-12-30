@@ -88,6 +88,7 @@ export async function loadSelfHostSettings(env: Env | undefined, userId = 'selfh
   return {
     user_id: userId,
     chat_provider: saved.chat_provider || 'gemini',
+    reasoning_effort: saved.reasoning_effort || 'high',
     gemini_api_key: saved.gemini_api_key || env?.GEMINI_API_KEY || '',
     gemini_model: saved.gemini_model || env?.GEMINI_MODEL || 'gemini-2.5-flash',
     gemini_base_url: saved.gemini_base_url || env?.GEMINI_BASE_URL || '',

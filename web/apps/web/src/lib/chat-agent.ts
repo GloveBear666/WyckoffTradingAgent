@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import {
   DEEPSEEK_CONTEXT_WINDOW,
+  GEMINI_CONTEXT_WINDOW,
   MUSE_CONTEXT_WINDOW,
   PROVIDER_BASE_URLS,
   PROVIDER_DEFAULT_MODELS,
@@ -8,6 +9,7 @@ import {
   type DeepSeekReasoningLevel,
   type MuseReasoningLevel,
   type Provider,
+  type ReasoningEffort,
 } from '@wyckoff/shared'
 import { apiUrl } from './api-url'
 import { isSelfHostWeb } from './supabase'
@@ -18,18 +20,18 @@ export interface LLMConfig {
   model: string
   base_url: string
   protocol?: 'openai' | 'anthropic'
-  reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel
+  reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel | ReasoningEffort
 }
 
 const RETIRED_PROVIDERS = new Set(['1route', 'zhipu', 'minimax', 'qwen', 'volcengine'])
 const ALLOWED_URL_RE = /^https?:\/\//i
-const UNKNOWN_MODEL_CONTEXT_WINDOW = 64_000
-const COMPACT_RESERVE_RATIO = 0.25
-const MIN_COMPACT_RESERVE_TOKENS = 16_384
-const MAX_COMPACT_RESERVE_TOKENS = 32_768
-const TAIL_KEEP = 4
-const DEFAULT_RECENT_KEEP_TOKENS = 20_000
-const MIN_RECENT_KEEP_TOKENS = 4_000
+const UNKNOWN_MODEL_CONTEXT_WINDOW = 200_000
+const COMPACT_RESERVE_RATIO = 0.2
+const MIN_COMPACT_RESERVE_TOKENS = 32_768
+const MAX_COMPACT_RESERVE_TOKENS = 65_536
+const TAIL_KEEP = 12
+const DEFAULT_RECENT_KEEP_TOKENS = 128_000
+const MIN_RECENT_KEEP_TOKENS = 16_000
 
 type ChatHistoryMessage = { role: 'user' | 'assistant'; content: string }
 
@@ -44,6 +46,7 @@ export interface PreparedChatHistory {
 
 type UserSettingsRow = {
   chat_provider?: string | null
+  reasoning_effort?: string | null
   gemini_api_key?: string | null
   gemini_model?: string | null
   gemini_base_url?: string | null
@@ -65,13 +68,19 @@ type UserSettingsRow = {
 const MODEL_CONTEXT_WINDOWS: [string, number][] = [
   ['muse-', MUSE_CONTEXT_WINDOW],
   ['deepseek-v4', DEEPSEEK_CONTEXT_WINDOW],
-  ['deepseek', 64_000],
+  ['deepseek', 128_000],
+  ['gpt-5', 400_000],
+  ['gpt-4.1', 1_000_000],
   ['gpt-4o', 128_000],
   ['gpt-4', 128_000],
+  ['o4', 200_000],
+  ['o3', 200_000],
+  ['o1', 200_000],
   ['gpt-3.5', 16_000],
-  ['gemini-3', 1_000_000],
-  ['gemini-2', 1_000_000],
-  ['gemini', 1_000_000],
+  ['gemini-4', GEMINI_CONTEXT_WINDOW],
+  ['gemini-3', GEMINI_CONTEXT_WINDOW],
+  ['gemini-2', GEMINI_CONTEXT_WINDOW],
+  ['gemini', GEMINI_CONTEXT_WINDOW],
   ['claude-opus', 200_000],
   ['claude-sonnet', 200_000],
   ['claude', 200_000],
@@ -276,6 +285,7 @@ const BUILTIN_PROVIDER_OVERRIDES: Record<string, Partial<LLMConfig>> = {
 }
 
 function buildProviderConfig(provider: string, data: UserSettingsRow): LLMConfig {
+  const reasoningEffort = (String(data.reasoning_effort || 'high').trim() || 'high') as ReasoningEffort
   const apiKey = data[`${provider}_api_key` as keyof UserSettingsRow]
   if (typeof apiKey === 'string' && apiKey) {
     const model = data[`${provider}_model` as keyof UserSettingsRow] as string | null | undefined
@@ -287,6 +297,7 @@ function buildProviderConfig(provider: string, data: UserSettingsRow): LLMConfig
       model: model || PROVIDER_DEFAULT_MODELS[provider as Provider] || '',
       base_url: baseUrl || override?.base_url || PROVIDER_BASE_URLS[provider as Provider] || '',
       protocol: override?.protocol || 'openai',
+      reasoning_level: reasoningEffort,
     })
   }
   const custom = parseCustomProviders(data.custom_providers)
@@ -297,6 +308,7 @@ function buildProviderConfig(provider: string, data: UserSettingsRow): LLMConfig
     model: info.model || PROVIDER_DEFAULT_MODELS[provider as Provider] || '',
     base_url: info.baseurl || info.base_url || PROVIDER_BASE_URLS[provider as Provider] || '',
     protocol: 'openai',
+    reasoning_level: reasoningEffort,
   })
 }
 

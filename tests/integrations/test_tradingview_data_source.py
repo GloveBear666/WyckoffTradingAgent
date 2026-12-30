@@ -37,7 +37,9 @@ def test_us_and_crypto_symbol_normalization():
 
 
 def test_tv_frame_pack_unpack_and_bar_extraction():
-    packed = _tv_pack("~h~1") + _tv_pack('{"m":"timescale_update","p":["cs_1",{"sds_1":{"s":[{"v":[1735603200,100,105,98,104,1000]}]}}]}')
+    packed = _tv_pack("~h~1") + _tv_pack(
+        '{"m":"timescale_update","p":["cs_1",{"sds_1":{"s":[{"v":[1735603200,100,105,98,104,1000]}]}}]}'
+    )
     frames = _tv_unpack(packed)
     assert frames[0] == "~h~1"
     import json

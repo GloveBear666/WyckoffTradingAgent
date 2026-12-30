@@ -45,25 +45,111 @@ _CRYPTO_EXCHANGES = frozenset(
 )
 _KNOWN_CRYPTO_BASES = frozenset(
     {
-        "BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "DOT", "LINK", "LTC", "BCH",
-        "SUI", "TON", "TRX", "ARB", "OP", "ATOM", "UNI", "NEAR", "APT", "FIL", "PEPE", "SHIB",
-        "AAVE", "HYPE", "TAO", "RENDER", "MATIC", "POL", "ICP", "ETC", "XLM", "HBAR", "INJ",
+        "BTC",
+        "ETH",
+        "SOL",
+        "BNB",
+        "XRP",
+        "ADA",
+        "DOGE",
+        "AVAX",
+        "DOT",
+        "LINK",
+        "LTC",
+        "BCH",
+        "SUI",
+        "TON",
+        "TRX",
+        "ARB",
+        "OP",
+        "ATOM",
+        "UNI",
+        "NEAR",
+        "APT",
+        "FIL",
+        "PEPE",
+        "SHIB",
+        "AAVE",
+        "HYPE",
+        "TAO",
+        "RENDER",
+        "MATIC",
+        "POL",
+        "ICP",
+        "ETC",
+        "XLM",
+        "HBAR",
+        "INJ",
     }
 )
 _US_EXCHANGE_HINTS = {
-    "SPY": "AMEX", "IWM": "AMEX", "DIA": "AMEX", "GLD": "AMEX", "SLV": "AMEX", "XLK": "AMEX",
-    "XLF": "AMEX", "XLE": "AMEX", "XLV": "AMEX", "TLT": "NASDAQ", "QQQ": "NASDAQ", "TQQQ": "NASDAQ",
-    "AAPL": "NASDAQ", "MSFT": "NASDAQ", "NVDA": "NASDAQ", "AMZN": "NASDAQ", "GOOGL": "NASDAQ",
-    "GOOG": "NASDAQ", "META": "NASDAQ", "TSLA": "NASDAQ", "AVGO": "NASDAQ", "AMD": "NASDAQ",
-    "NFLX": "NASDAQ", "COST": "NASDAQ", "COIN": "NASDAQ", "MSTR": "NASDAQ", "PLTR": "NASDAQ",
-    "BRK.B": "NYSE", "JPM": "NYSE", "V": "NYSE", "MA": "NYSE", "UNH": "NYSE", "XOM": "NYSE",
-    "WMT": "NYSE", "LLY": "NYSE", "ORCL": "NYSE", "CRM": "NYSE", "TSM": "NYSE", "BABA": "NYSE",
-    "VIX": "TVC", "DXY": "TVC", "US10Y": "TVC", "SPX": "SP", "NDX": "NASDAQ",
+    "SPY": "AMEX",
+    "IWM": "AMEX",
+    "DIA": "AMEX",
+    "GLD": "AMEX",
+    "SLV": "AMEX",
+    "XLK": "AMEX",
+    "XLF": "AMEX",
+    "XLE": "AMEX",
+    "XLV": "AMEX",
+    "TLT": "NASDAQ",
+    "QQQ": "NASDAQ",
+    "TQQQ": "NASDAQ",
+    "AAPL": "NASDAQ",
+    "MSFT": "NASDAQ",
+    "NVDA": "NASDAQ",
+    "AMZN": "NASDAQ",
+    "GOOGL": "NASDAQ",
+    "GOOG": "NASDAQ",
+    "META": "NASDAQ",
+    "TSLA": "NASDAQ",
+    "AVGO": "NASDAQ",
+    "AMD": "NASDAQ",
+    "NFLX": "NASDAQ",
+    "COST": "NASDAQ",
+    "COIN": "NASDAQ",
+    "MSTR": "NASDAQ",
+    "PLTR": "NASDAQ",
+    "BRK.B": "NYSE",
+    "JPM": "NYSE",
+    "V": "NYSE",
+    "MA": "NYSE",
+    "UNH": "NYSE",
+    "XOM": "NYSE",
+    "WMT": "NYSE",
+    "LLY": "NYSE",
+    "ORCL": "NYSE",
+    "CRM": "NYSE",
+    "TSM": "NYSE",
+    "BABA": "NYSE",
+    "VIX": "TVC",
+    "DXY": "TVC",
+    "US10Y": "TVC",
+    "SPX": "SP",
+    "NDX": "NASDAQ",
 }
 _INTERVAL_MAP = {
-    "1m": "1", "1": "1", "3m": "3", "5m": "5", "5": "5", "15m": "15", "15": "15",
-    "30m": "30", "30": "30", "45m": "45", "60m": "60", "1h": "60", "60": "60",
-    "2h": "120", "4h": "240", "1d": "1D", "d": "1D", "1D": "1D", "1w": "1W", "w": "1W", "1W": "1W",
+    "1m": "1",
+    "1": "1",
+    "3m": "3",
+    "5m": "5",
+    "5": "5",
+    "15m": "15",
+    "15": "15",
+    "30m": "30",
+    "30": "30",
+    "45m": "45",
+    "60m": "60",
+    "1h": "60",
+    "60": "60",
+    "2h": "120",
+    "4h": "240",
+    "1d": "1D",
+    "d": "1D",
+    "1D": "1D",
+    "1w": "1W",
+    "w": "1W",
+    "1W": "1W",
     "1M": "1M",
 }
 _TV_AUTH_LOCK = threading.Lock()
@@ -562,10 +648,21 @@ def fetch_tv_fundamentals(symbol: str) -> dict[str, Any] | None:
         }
 
     cols = [
-        "description", "sector", "industry", "close", "market_cap_basic", "float_shares_outstanding",
-        "return_on_equity", "earnings_per_share_basic_ttm", "price_earnings_ttm",
-        "total_revenue_yoy_growth_ttm", "net_income_yoy_growth_ttm",
-        "gross_margin_ttm", "net_margin_ttm", "debt_to_equity", "free_cash_flow_margin_ttm",
+        "description",
+        "sector",
+        "industry",
+        "close",
+        "market_cap_basic",
+        "float_shares_outstanding",
+        "return_on_equity",
+        "earnings_per_share_basic_ttm",
+        "price_earnings_ttm",
+        "total_revenue_yoy_growth_ttm",
+        "net_income_yoy_growth_ttm",
+        "gross_margin_ttm",
+        "net_margin_ttm",
+        "debt_to_equity",
+        "free_cash_flow_margin_ttm",
     ]
     rows = _scanner_post(TV_SCANNER_AMERICA, {"symbols": {"tickers": [tv_sym]}, "columns": cols})
     if not rows:
@@ -592,7 +689,15 @@ def fetch_tv_fundamentals(symbol: str) -> dict[str, Any] | None:
 
 def fetch_tv_market_overview() -> dict[str, Any]:
     """Fetch live US equity & Crypto benchmark snapshot via TradingView Scanner."""
-    benchmarks = ["AMEX:SPY", "NASDAQ:QQQ", "AMEX:IWM", "TVC:VIX", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "CRYPTOCAP:TOTAL"]
+    benchmarks = [
+        "AMEX:SPY",
+        "NASDAQ:QQQ",
+        "AMEX:IWM",
+        "TVC:VIX",
+        "BINANCE:BTCUSDT",
+        "BINANCE:ETHUSDT",
+        "CRYPTOCAP:TOTAL",
+    ]
     quotes = fetch_tv_quotes(benchmarks)
     labels = {
         "AMEX:SPY": "S&P 500 (SPY)",
@@ -603,11 +708,7 @@ def fetch_tv_market_overview() -> dict[str, Any]:
         "BINANCE:ETHUSDT": "Ethereum (ETH/USDT)",
         "CRYPTOCAP:TOTAL": "Crypto Total Market Cap",
     }
-    indices = {
-        labels[sym]: {**quotes[sym], "symbol": sym}
-        for sym in benchmarks
-        if sym in quotes
-    }
+    indices = {labels[sym]: {**quotes[sym], "symbol": sym} for sym in benchmarks if sym in quotes}
     return {
         "indices": indices,
         "source": "tradingview",

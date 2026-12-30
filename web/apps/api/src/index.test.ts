@@ -44,7 +44,7 @@ describe('API middleware', () => {
   it('rejects oversized API request bodies before routing', async () => {
     const response = await app.request('/api/unknown', {
       method: 'POST',
-      body: 'x'.repeat(256 * 1024 + 1),
+      body: 'x'.repeat(4 * 1024 * 1024 + 1),
     })
 
     expect(response.status).toBe(413)

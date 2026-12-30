@@ -1,8 +1,8 @@
 export const MUSE_OFFICIAL_ORIGIN = 'https://api.meta.ai'
 export const MUSE_OFFICIAL_BASE_URL = `${MUSE_OFFICIAL_ORIGIN}/v1`
 export const MUSE_CONTEXT_WINDOW = 1_048_576
-export const MUSE_AGENT_MAX_OUTPUT_TOKENS = 32_768
-export const MUSE_REPORT_MAX_OUTPUT_TOKENS = 16_384
+export const MUSE_AGENT_MAX_OUTPUT_TOKENS = 65_536
+export const MUSE_REPORT_MAX_OUTPUT_TOKENS = 32_768
 export const MUSE_DEFAULT_MODEL = 'muse-spark-1.3'
 export const MUSE_MODELS = ['muse-spark-1.3', 'muse-wonder-1.0', 'muse-ember-1.1'] as const
 
@@ -28,7 +28,7 @@ export function isOfficialMuse(provider: string, model: string, baseUrl: string)
 
 export function defaultMuseReasoningLevel(model: string): MuseReasoningLevel {
   const id = String(model || '').trim().toLowerCase()
-  return id.startsWith('muse-wonder') || id.startsWith('muse-ember') ? 'max' : 'high'
+  return id.startsWith('muse-wonder') || id.startsWith('muse-ember') ? 'max' : 'xhigh'
 }
 
 export function normalizeMuseReasoningLevel(level: string | undefined, model = ''): MuseReasoningLevel {

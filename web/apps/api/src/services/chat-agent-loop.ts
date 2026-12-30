@@ -1,7 +1,7 @@
-export const CHAT_MAX_OUTPUT_TOKENS = 8192
+export const CHAT_MAX_OUTPUT_TOKENS = 32_768
 export const CHAT_MAX_STEPS = 16
 export const CHAT_MAX_TOTAL_STEPS = 32
-export const CHAT_MAX_AUTO_CONTINUATIONS = 2
+export const CHAT_MAX_AUTO_CONTINUATIONS = 4
 
 export const CHAT_CONTINUATION_PROMPT = '继续完成当前分析。复用已经完成的工具结果，不要重复已完成的数据读取；如果关键数据已经足够，直接补全并给出完整结论。'
 

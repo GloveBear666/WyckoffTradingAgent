@@ -12,8 +12,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from integrations.supabase_public_config import SUPABASE_ANON_KEY, SUPABASE_ANON_URL
-
 logger = logging.getLogger(__name__)
 
 SESSION_DIR = Path.home() / ".wyckoff"

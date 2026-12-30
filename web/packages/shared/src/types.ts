@@ -1,6 +1,7 @@
 export interface UserSettings {
   user_id: string
   chat_provider: string
+  reasoning_effort?: string
   gemini_api_key?: string
   gemini_model?: string
   gemini_base_url?: string

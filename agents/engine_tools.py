@@ -5,9 +5,8 @@ from __future__ import annotations
 import dataclasses
 import logging
 from datetime import date, timedelta
-from typing import Any
 
-from agents.tool_context import ToolContext, get_credential
+from agents.tool_context import ToolContext
 
 logger = logging.getLogger(__name__)
 

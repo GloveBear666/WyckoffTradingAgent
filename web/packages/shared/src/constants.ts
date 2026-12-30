@@ -144,6 +144,37 @@ export const PROVIDER_PRESET_MODELS: Record<Provider, readonly string[]> = {
   ],
 }
 
+export const REASONING_EFFORTS = ['low', 'medium', 'high', 'max'] as const
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
+
+export const GEMINI_OFFICIAL_ORIGIN = 'https://generativelanguage.googleapis.com'
+export const GEMINI_CONTEXT_WINDOW = 1_048_576
+export const GEMINI_REPORT_MAX_OUTPUT_TOKENS = 32_768
+export const GEMINI_AGENT_MAX_OUTPUT_TOKENS = 65_536
+
+export function isGeminiThinkingModel(model: string): boolean {
+  const id = String(model || '').trim().toLowerCase()
+  return /^gemini-(?:2\.5|3|4|thinking)/.test(id)
+}
+
+export function isOfficialGemini(provider: string, model: string, baseUrl: string): boolean {
+  if (provider !== 'gemini') return false
+  try {
+    return new URL(baseUrl).origin === GEMINI_OFFICIAL_ORIGIN && isGeminiThinkingModel(model)
+  } catch {
+    return false
+  }
+}
+
+export function geminiThinkingBody(level: string | undefined, model = ''): Record<string, unknown> {
+  if (!isGeminiThinkingModel(model)) return {}
+  const raw = String(level || 'high').trim().toLowerCase()
+  if (raw === 'off' || raw === 'none') return { reasoning_effort: 'none' }
+  if (raw === 'minimal' || raw === 'low') return { reasoning_effort: 'low' }
+  if (raw === 'medium') return { reasoning_effort: 'medium' }
+  return { reasoning_effort: 'high' }
+}
+
 export const TABLE_NAMES = {
   USER_SETTINGS: 'user_settings',
   PORTFOLIOS: 'portfolios',

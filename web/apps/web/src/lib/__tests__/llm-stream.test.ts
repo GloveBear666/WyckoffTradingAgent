@@ -76,13 +76,46 @@ describe('streamLLMResponse', () => {
 
     expect(result).toBe('完整正文')
     expect(firstBody).toMatchObject({
-      max_tokens: 12000,
+      max_tokens: 32768,
       thinking: { type: 'enabled' },
-      reasoning_effort: 'low',
+      reasoning_effort: 'high',
     })
     expect(firstBody).not.toHaveProperty('temperature')
-    expect(secondBody.max_tokens).toBe(24000)
+    expect(secondBody.max_tokens).toBe(65536)
     expect(secondBody.messages).toEqual([{ role: 'user', content: '分析' }])
+  })
+
+  it('sends high reasoning_effort + 32768+ token budget and retries on reasoning-only length for Gemini 2.5/3.x', async () => {
+    const config: LLMConfig = {
+      provider: 'gemini',
+      api_key: 'AIza-test',
+      model: 'gemini-2.5-pro',
+      base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      protocol: 'openai',
+      reasoning_level: 'high',
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sseResponse([
+        'data: {"choices":[{"delta":{"reasoning":"internal thought"},"finish_reason":null}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+        'data: [DONE]',
+      ]))
+      .mockResolvedValueOnce(sseResponse([
+        'data: {"choices":[{"delta":{"content":"SPCX 威科夫深度分析报告"},"finish_reason":"stop"}]}',
+        'data: [DONE]',
+      ]))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await streamLLMResponse(config, [{ role: 'user', content: '分析 SPCX' }])
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))
+
+    expect(result).toBe('SPCX 威科夫深度分析报告')
+    expect(firstBody).toMatchObject({
+      max_tokens: 32768,
+      reasoning_effort: 'high',
+    })
+    expect(secondBody.max_tokens).toBe(65536)
   })
 
   it('continues from visible DeepSeek text without replaying ignored reasoning', async () => {
@@ -105,7 +138,7 @@ describe('streamLLMResponse', () => {
     await expect(streamLLMResponse(config, [{ role: 'user', content: '分析' }])).resolves.toBe('第一段第二段')
     const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))
 
-    expect(secondBody.max_tokens).toBe(24000)
+    expect(secondBody.max_tokens).toBe(65536)
     expect(secondBody.messages.at(-2)).toEqual({ role: 'assistant', content: '第一段' })
     expect(secondBody.messages.at(-1)).toEqual(expect.objectContaining({ role: 'user' }))
   })

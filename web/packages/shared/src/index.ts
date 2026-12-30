@@ -2,16 +2,24 @@ export type { UserSettings, PortfolioState, Position, TradeOrder } from './types
 export {
   ALLOWED_MODEL_BASE_URLS,
   ALLOWED_PROXY_TARGET_ORIGINS,
+  GEMINI_AGENT_MAX_OUTPUT_TOKENS,
+  GEMINI_CONTEXT_WINDOW,
+  GEMINI_OFFICIAL_ORIGIN,
+  GEMINI_REPORT_MAX_OUTPUT_TOKENS,
   PROVIDERS,
   PROVIDER_LABELS,
   PROVIDER_BASE_URLS,
   PROVIDER_DEFAULT_MODELS,
   PROVIDER_PRESET_MODELS,
+  REASONING_EFFORTS,
   TABLE_NAMES,
+  geminiThinkingBody,
   isAllowedModelBaseUrl,
+  isGeminiThinkingModel,
+  isOfficialGemini,
   isSafeProviderBaseUrl,
 } from './constants'
-export type { Provider } from './constants'
+export type { Provider, ReasoningEffort } from './constants'
 export {
   PLANET_MEMBERSHIP_TIME_ZONE,
   isPlanetMembershipActive,

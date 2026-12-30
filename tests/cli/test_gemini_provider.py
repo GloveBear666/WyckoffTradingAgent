@@ -92,7 +92,12 @@ def test_parse_response_excludes_thought_parts():
 
 def test_openai_tool_call_payload_preserves_extra_content():
     payload = _openai_tool_call_payload(
-        {"id": "call-1", "name": "view_portfolio", "args": {}, "extra_content": {"google": {"thought_signature": "abc"}}}
+        {
+            "id": "call-1",
+            "name": "view_portfolio",
+            "args": {},
+            "extra_content": {"google": {"thought_signature": "abc"}},
+        }
     )
     assert payload["extra_content"] == {"google": {"thought_signature": "abc"}}
 

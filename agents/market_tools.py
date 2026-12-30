@@ -4,7 +4,7 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from agents.tool_context import ToolContext, ensure_tushare_token, get_credential
+from agents.tool_context import ToolContext, ensure_tushare_token
 from utils.safe import safe_float
 
 logger = logging.getLogger(__name__)

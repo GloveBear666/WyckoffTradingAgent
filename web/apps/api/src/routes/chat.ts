@@ -36,6 +36,7 @@ import {
   resolveOfficialDeepSeekModel,
   type DeepSeekReasoningLevel,
   type MuseReasoningLevel,
+  type ReasoningEffort,
   type LLMToolConfig,
   type Provider,
   type ToolDeps,
@@ -56,7 +57,7 @@ import {
   continuationLimitMessage,
   decideAgentLoop,
 } from '../services/chat-agent-loop'
-import { patchDeepSeekApiBody, patchMuseApiBody, resolveChatLanguageModel } from '../services/chat-language-model'
+import { patchDeepSeekApiBody, patchGeminiApiBody, patchMuseApiBody, resolveChatLanguageModel } from '../services/chat-language-model'
 import { appendMarketWatchModelMessage, buildStableChatSystemPrompt } from '../services/chat-prompt-prefix'
 import { getToolApprovalSecret } from '../services/runtime-readiness'
 
@@ -80,7 +81,7 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
     const body = await c.req.json<ChatRequestBody>().catch(() => null)
     const messages = body?.messages
     if (!Array.isArray(messages) || messages.length === 0) return c.json({ error: 'Missing messages' }, 400)
-    if (estimateMessagesSize(messages) > 60_000) return c.json({ error: '本轮上下文过长，请开启新对话或缩短问题。' }, 413)
+    if (estimateMessagesSize(messages) > 800_000) return c.json({ error: '本轮上下文过长，请开启新对话或缩短问题。' }, 413)
 
     const supabase = createUserSupabase(c.env, auth.accessToken)
     const configs = await loadLLMConfigs(supabase, auth.userId, c.env)
@@ -183,7 +184,7 @@ function createToolDeps(supabase: ToolDeps['supabase']): ToolDeps {
 
 function createProviderFetch(
   provider: string,
-  reasoningLevel?: DeepSeekReasoningLevel | MuseReasoningLevel,
+  reasoningLevel?: DeepSeekReasoningLevel | MuseReasoningLevel | ReasoningEffort,
 ): typeof globalThis.fetch {
   const thoughtSignatures = createThoughtSignatureCache()
   return async (input, init) => {
@@ -194,7 +195,8 @@ function createProviderFetch(
       ? (reasoningLevel as DeepSeekReasoningLevel | undefined)
       : 'off'
     const deepSeekPatched = patchDeepSeekApiBody(requestUrl, withSignatures?.body, deepSeekLevel)
-    const patchedBody = patchMuseApiBody(requestUrl, deepSeekPatched, reasoningLevel)
+    const musePatched = patchMuseApiBody(requestUrl, deepSeekPatched, reasoningLevel)
+    const patchedBody = patchGeminiApiBody(requestUrl, musePatched, reasoningLevel)
     const response = await globalThis.fetch(input, { ...withSignatures, body: patchedBody, redirect: 'manual' })
     if (response.status >= 300 && response.status < 400) throw new Error('Model provider redirects are not allowed')
     if (geminiPath && isSseResponse(response) && response.body) {
@@ -223,7 +225,7 @@ function createToolFetch(): typeof globalThis.fetch {
 type ChatModelConfig = LLMToolConfig & {
   protocol?: 'openai' | 'anthropic'
   provider: string
-  reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel
+  reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel | ReasoningEffort
 }
 
 async function loadLLMConfig(supabase: ToolDeps['supabase'], userId: string, env?: Env): Promise<ChatModelConfig | null> {
@@ -233,19 +235,20 @@ async function loadLLMConfig(supabase: ToolDeps['supabase'], userId: string, env
 async function loadLLMConfigs(supabase: ToolDeps['supabase'], userId: string, env?: Env): Promise<ChatModelConfig[]> {
   const { data } = await supabase
     .from('user_settings')
-    .select('chat_provider, gemini_api_key, gemini_model, gemini_base_url, muse_api_key, muse_model, muse_base_url, openai_api_key, openai_model, openai_base_url, deepseek_api_key, deepseek_model, deepseek_base_url, anthropic_api_key, anthropic_model, anthropic_base_url, custom_providers')
+    .select('chat_provider, reasoning_effort, gemini_api_key, gemini_model, gemini_base_url, muse_api_key, muse_model, muse_base_url, openai_api_key, openai_model, openai_base_url, deepseek_api_key, deepseek_model, deepseek_base_url, anthropic_api_key, anthropic_model, anthropic_base_url, custom_providers')
     .eq('user_id', userId)
     .single()
   const settings = (data || {}) as UserSettingsRow
   const extraOrigins = env?.ALLOWED_CUSTOM_MODEL_ORIGINS
   const activeProvider = String(settings.chat_provider || 'gemini')
+  const reasoningEffort = String(settings.reasoning_effort || 'high') as ReasoningEffort
   const custom = parseCustomProviders(settings.custom_providers)
   const providers = Array.from(new Set([activeProvider, 'gemini', 'muse', 'openai', 'deepseek', 'anthropic', ...Object.keys(custom)]))
   const configured = providers
     .filter((provider) => !['1route', 'zhipu', 'minimax', 'qwen', 'volcengine'].includes(provider))
     .flatMap((provider) => {
       const config = configForProvider(settings, provider, extraOrigins)
-      return config ? [normalizeDeepSeekChatConfig({ ...config, provider })] : []
+      return config ? [normalizeDeepSeekChatConfig({ ...config, provider, reasoning_level: reasoningEffort })] : []
     })
   if (configured.length > 0) return configured
   return envFallbackLLMConfigs(env)
@@ -559,7 +562,7 @@ async function buildTurnModelMessages(
   sessionClockContext: string,
   marketWatchContext: string,
 ) {
-  const recentMessages = removeSupersededToolApprovals(args.messages.slice(-40))
+  const recentMessages = removeSupersededToolApprovals(args.messages.slice(-120))
   const normalizedMessages = resolved.transport === 'chat'
     ? sanitizeMessagesForChatTransport(recentMessages)
     : recentMessages

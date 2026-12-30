@@ -4,19 +4,25 @@ import type { LanguageModel, ToolSet } from 'ai'
 import {
   DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS,
   DEEPSEEK_OFFICIAL_ORIGIN,
+  GEMINI_AGENT_MAX_OUTPUT_TOKENS,
+  GEMINI_OFFICIAL_ORIGIN,
   MUSE_AGENT_MAX_OUTPUT_TOKENS,
   MUSE_OFFICIAL_ORIGIN,
   deepSeekResponsesReasoningBody,
   deepSeekThinkingBody,
+  geminiThinkingBody,
   isDeepSeekV4Model,
+  isGeminiThinkingModel,
   isMuseModel,
   isOfficialDeepSeek,
+  isOfficialGemini,
   isOfficialMuse,
   museChatThinkingBody,
   museResponsesReasoningBody,
   resolveOfficialDeepSeekModel,
   type DeepSeekReasoningLevel,
   type MuseReasoningLevel,
+  type ReasoningEffort,
 } from '@wyckoff/shared'
 
 export type ChatLanguageModelConfig = {
@@ -25,7 +31,7 @@ export type ChatLanguageModelConfig = {
   api_key: string
   base_url: string
   protocol?: 'openai' | 'anthropic'
-  reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel
+  reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel | ReasoningEffort
 }
 
 export type ResolvedChatLanguageModel = {
@@ -89,6 +95,15 @@ export function resolveChatLanguageModel(
     fetch: fetchImpl,
   })
   const nestedModel = nestedProvider.chat(modelName)
+  if (isOfficialGemini(config.provider, modelName, config.base_url)) {
+    return {
+      model: nestedModel,
+      nestedModel,
+      providerTools: {},
+      transport: 'chat',
+      maxOutputTokens: GEMINI_AGENT_MAX_OUTPUT_TOKENS,
+    }
+  }
   if (!supportsDeepSeekWebSearch(config.provider, modelName, config.base_url)) {
     return { model: nestedModel, nestedModel, providerTools: {}, transport: 'chat' }
   }
@@ -104,6 +119,32 @@ export function resolveChatLanguageModel(
     providerTools: { web_search: provider.tools.webSearch({}) } as ToolSet,
     transport: 'responses',
     maxOutputTokens: DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS,
+  }
+}
+
+export function patchGeminiApiBody(
+  requestUrl: string,
+  body: BodyInit | null | undefined,
+  requestedLevel?: string,
+): BodyInit | null | undefined {
+  if (typeof body !== 'string') return body
+  let url: URL
+  try {
+    url = new URL(requestUrl)
+  } catch {
+    return body
+  }
+  if (url.origin !== GEMINI_OFFICIAL_ORIGIN || !url.pathname.endsWith('/chat/completions')) return body
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>
+    const model = String(parsed.model || '')
+    if (!isGeminiThinkingModel(model)) return body
+    return JSON.stringify({
+      ...parsed,
+      ...geminiThinkingBody(requestedLevel || 'high', model),
+    })
+  } catch {
+    return body
   }
 }
 

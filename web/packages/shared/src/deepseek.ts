@@ -1,7 +1,7 @@
 export const DEEPSEEK_OFFICIAL_ORIGIN = 'https://api.deepseek.com'
 export const DEEPSEEK_CONTEXT_WINDOW = 1_000_000
-export const DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS = 12_000
-export const DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS = 32_768
+export const DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS = 32_768
+export const DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS = 65_536
 
 export type DeepSeekReasoningLevel = 'off' | 'low' | 'high' | 'max'
 

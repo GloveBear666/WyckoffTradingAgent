@@ -87,7 +87,7 @@ export function createApiApp(readinessCheck: RuntimeReadinessCheck = () => []) {
     credentials: true,
   }))
   app.use('/api/*', bodyLimit({
-    maxSize: 256 * 1024,
+    maxSize: 4 * 1024 * 1024,
     onError: (c) => c.json({ error: 'Request body is too large', requestId: c.get('requestId') }, 413),
   }))
 

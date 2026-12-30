@@ -32,11 +32,7 @@ def is_official_muse_url(base_url: str) -> bool:
         port = parsed.port
     except ValueError:
         return False
-    return (
-        parsed.scheme.lower() == "https"
-        and (parsed.hostname or "").lower() == "api.meta.ai"
-        and port in {None, 443}
-    )
+    return parsed.scheme.lower() == "https" and (parsed.hostname or "").lower() == "api.meta.ai" and port in {None, 443}
 
 
 def default_muse_reasoning_level(model: str) -> MuseReasoningLevel:

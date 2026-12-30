@@ -172,7 +172,9 @@ class GeminiProvider(LLMProvider):
         if clean_base.endswith("/v1beta/openai"):
             clean_base = clean_base[: -len("/v1beta/openai")]
         http_options = {"base_url": clean_base} if clean_base else None
-        self._client = genai.Client(api_key=api_key, http_options=http_options) if http_options else genai.Client(api_key=api_key)
+        self._client = (
+            genai.Client(api_key=api_key, http_options=http_options) if http_options else genai.Client(api_key=api_key)
+        )
         self._model = model or "gemini-2.5-flash"
         self._thinking_level = str(thinking_level or "").strip().lower()
 

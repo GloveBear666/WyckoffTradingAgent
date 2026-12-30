@@ -72,7 +72,7 @@ function llmProxyPlugin(): Plugin {
 
           res.statusCode = response.status
           for (const [key, value] of response.headers.entries()) {
-            if (key === 'transfer-encoding' || key === 'content-encoding') continue
+            if (key === 'transfer-encoding' || key === 'content-encoding' || key === 'content-length') continue
             res.setHeader(key, value)
           }
 

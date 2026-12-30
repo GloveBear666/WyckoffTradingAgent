@@ -27,7 +27,9 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "DEFAULT_GEMINI_MODEL",
+    "DEFAULT_MUSE_MODEL",
     "GEMINI_MODELS",
+    "MUSE_MODELS",
     "OPENAI_COMPATIBLE_BASE_URLS",
     "PROVIDER_LABELS",
     "SUPPORTED_PROVIDERS",
@@ -324,7 +326,9 @@ def _call_openai_compatible(
     minimum = DEEPSEEK_BACKGROUND_MIN_OUTPUT_TOKENS if official_deepseek else 256
     default_tokens = MUSE_REPORT_MAX_OUTPUT_TOKENS if official_muse else 8192
     max_tokens = max(minimum, int(max_output_tokens) if max_output_tokens is not None else default_tokens)
-    extra_body = muse_chat_extra_body(os.getenv("MUSE_REASONING_EFFORT", ""), model=resolved_model) if official_muse else None
+    extra_body = (
+        muse_chat_extra_body(os.getenv("MUSE_REASONING_EFFORT", ""), model=resolved_model) if official_muse else None
+    )
     completion = _openai_compatible_attempt(
         url,
         headers,

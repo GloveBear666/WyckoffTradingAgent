@@ -1,9 +1,14 @@
 import {
   DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS,
   DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS,
+  GEMINI_AGENT_MAX_OUTPUT_TOKENS,
+  GEMINI_REPORT_MAX_OUTPUT_TOKENS,
+  MUSE_AGENT_MAX_OUTPUT_TOKENS,
   MUSE_REPORT_MAX_OUTPUT_TOKENS,
   deepSeekThinkingBody,
+  geminiThinkingBody,
   isOfficialDeepSeek,
+  isOfficialGemini,
   isOfficialMuse,
   museChatThinkingBody,
   resolveOfficialDeepSeekModel,
@@ -37,8 +42,46 @@ export interface LLMStreamStatus {
   nextModel?: string
 }
 
-const DEEPSEEK_MAX_SEGMENTS = 3
-const DEEPSEEK_CONTINUATION_PROMPT = '继续完成上一段回答，不要重复已经给出的内容。'
+const MAX_CONTINUATION_SEGMENTS = 3
+const CONTINUATION_PROMPT = '继续完成上一段回答，不要重复已经给出的内容。'
+const OPENAI_REASONING_RE = /^(?:o1|o3|o4|gpt-5)/i
+const ANTHROPIC_THINKING_RE = /claude-(?:sonnet-4|opus-4|3-7|3\.7)/i
+
+interface TokenBudget {
+  supportsContinuation: boolean
+  initialMaxTokens: number
+  ceilingMaxTokens: number
+}
+
+function resolveTokenBudget(config: LLMConfig, requestedMaxTokens?: number): TokenBudget {
+  const provider = config.provider || ''
+  if (isOfficialGemini(provider, config.model, config.base_url)) {
+    return {
+      supportsContinuation: true,
+      initialMaxTokens: Math.max(requestedMaxTokens ?? 0, GEMINI_REPORT_MAX_OUTPUT_TOKENS),
+      ceilingMaxTokens: GEMINI_AGENT_MAX_OUTPUT_TOKENS,
+    }
+  }
+  if (isOfficialMuse(provider, config.model, config.base_url)) {
+    return {
+      supportsContinuation: true,
+      initialMaxTokens: Math.max(requestedMaxTokens ?? 0, MUSE_REPORT_MAX_OUTPUT_TOKENS),
+      ceilingMaxTokens: MUSE_AGENT_MAX_OUTPUT_TOKENS,
+    }
+  }
+  if (isOfficialDeepSeek(provider, config.model, config.base_url)) {
+    return {
+      supportsContinuation: true,
+      initialMaxTokens: Math.max(requestedMaxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS),
+      ceilingMaxTokens: DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS,
+    }
+  }
+  return {
+    supportsContinuation: false,
+    initialMaxTokens: requestedMaxTokens ?? 16_384,
+    ceilingMaxTokens: 32_768,
+  }
+}
 
 export async function streamLLMResponse(
   config: LLMConfig,
@@ -46,26 +89,29 @@ export async function streamLLMResponse(
   opts: { temperature?: number; maxTokens?: number; signal?: AbortSignal; onDelta?: (chunk: string) => void } = {},
 ): Promise<string> {
   const protocol = config.protocol ?? 'openai'
-  const officialDeepSeek = isOfficialDeepSeek(config.provider || 'deepseek', config.model, config.base_url)
-  const maxSegments = officialDeepSeek && protocol === 'openai' ? DEEPSEEK_MAX_SEGMENTS : 1
-  const initialMaxTokens = Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
+  const budget = resolveTokenBudget(config, opts.maxTokens)
+  const maxSegments = budget.supportsContinuation && protocol === 'openai' ? MAX_CONTINUATION_SEGMENTS : 1
   let requestMessages = [...messages]
   let result = ''
 
   for (let index = 0; index < maxSegments; index += 1) {
-    const maxTokens = officialDeepSeek
-      ? Math.min(initialMaxTokens * (2 ** index), DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS)
-      : opts.maxTokens
+    const maxTokens = budget.supportsContinuation
+      ? Math.min(budget.initialMaxTokens * (2 ** index), budget.ceilingMaxTokens)
+      : budget.initialMaxTokens
     const request = buildStreamRequest(config, requestMessages, { ...opts, maxTokens }, protocol)
     const segment = await fetchStreamSegment(request, protocol, opts)
     result += segment.text
     if (segment.finishReason !== 'length') {
-      if (officialDeepSeek && !result.trim()) throw new Error('模型未返回正文')
+      if (!result.trim()) {
+        const reason = segment.finishReason ? `（finish_reason=${segment.finishReason}）` : ''
+        throw new Error(`模型未返回正文${reason}，请检查模型配额或降低思考深度后重试`)
+      }
       return result
     }
-    if (!officialDeepSeek) return result
+    if (!budget.supportsContinuation) return result
     if (index + 1 >= maxSegments) {
-      throw new Error(`模型连续 ${maxSegments} 段达到输出上限，未能生成完整正文`)
+      if (result.trim()) return result
+      throw new Error(`模型连续 ${maxSegments} 段均在思考阶段耗尽输出上限，未能生成正文`)
     }
     requestMessages = segment.text
       ? appendTextContinuation(requestMessages, segment.text)
@@ -88,6 +134,17 @@ async function fetchStreamSegment(
   if (!response.ok) {
     const err = await response.json().catch(() => ({}))
     throw new Error(err.error?.message || `模型请求失败 (${response.status})`)
+  }
+  const contentType = response.headers.get('content-type') || ''
+  if (/\bapplication\/json\b/i.test(contentType)) {
+    const json = await response.json().catch(() => null)
+    const delta = extractStreamDelta(json, protocol)
+    if (delta.text) opts.onDelta?.(delta.text)
+    return {
+      text: delta.text || '',
+      reasoning: delta.reasoning || '',
+      finishReason: delta.finishReason || 'stop',
+    }
   }
   const reader = response.body?.getReader()
   if (!reader) throw new Error('响应无可读流')
@@ -119,7 +176,7 @@ function appendTextContinuation(messages: ChatMessage[], text: string): ChatMess
   return [
     ...messages,
     { role: 'assistant', content: text },
-    { role: 'user', content: DEEPSEEK_CONTINUATION_PROMPT },
+    { role: 'user', content: CONTINUATION_PROMPT },
   ]
 }
 
@@ -174,6 +231,22 @@ async function waitForRetry(attempt: number, signal?: AbortSignal): Promise<void
   })
 }
 
+function mapDeepSeekLevel(raw: string | undefined, fallback?: DeepSeekReasoningLevel): DeepSeekReasoningLevel {
+  const level = String(raw || '').trim().toLowerCase()
+  if (level === 'off' || level === 'none') return 'off'
+  if (level === 'low' || level === 'minimal') return 'low'
+  if (level === 'max' || level === 'xhigh') return 'max'
+  if (level === 'medium' || level === 'high') return 'high'
+  return fallback || 'high'
+}
+
+function openAiReasoningBody(provider: string, model: string, level: string | undefined): Record<string, unknown> {
+  if (provider !== 'openai' || !OPENAI_REASONING_RE.test(model.trim())) return {}
+  const raw = String(level || 'high').trim().toLowerCase()
+  const effort = raw === 'low' ? 'low' : raw === 'medium' ? 'medium' : 'high'
+  return { reasoning_effort: effort }
+}
+
 function buildStreamRequest(
   config: LLMConfig,
   messages: ChatMessage[],
@@ -181,15 +254,15 @@ function buildStreamRequest(
   protocol: StreamProtocol,
 ): StreamRequest {
   if (protocol === 'anthropic') return buildAnthropicRequest(config, messages, opts)
-  const officialDeepSeek = isOfficialDeepSeek(config.provider || 'deepseek', config.model, config.base_url)
-  const officialMuse = isOfficialMuse(config.provider || 'muse', config.model, config.base_url)
-  const resolved = resolveOfficialDeepSeekModel(config.provider || 'deepseek', config.model, config.base_url)
-  const deepSeekLevel = (config.reasoning_level as DeepSeekReasoningLevel | undefined) || resolved.reasoningLevel || 'low'
-  const maxTokens = officialDeepSeek
-    ? Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
-    : officialMuse
-      ? Math.max(opts.maxTokens ?? 0, MUSE_REPORT_MAX_OUTPUT_TOKENS)
-      : opts.maxTokens ?? 4096
+  const provider = config.provider || 'deepseek'
+  const officialGemini = isOfficialGemini(provider, config.model, config.base_url)
+  const officialDeepSeek = isOfficialDeepSeek(provider, config.model, config.base_url)
+  const officialMuse = isOfficialMuse(provider, config.model, config.base_url)
+  const resolved = resolveOfficialDeepSeekModel(provider, config.model, config.base_url)
+  const deepSeekLevel = mapDeepSeekLevel(config.reasoning_level, resolved.reasoningLevel)
+  const openAiReasoning = openAiReasoningBody(provider, resolved.model, config.reasoning_level)
+  const omitTemperature = officialDeepSeek || Object.keys(openAiReasoning).length > 0
+  const maxTokens = opts.maxTokens ?? (officialGemini ? GEMINI_REPORT_MAX_OUTPUT_TOKENS : officialMuse ? MUSE_REPORT_MAX_OUTPUT_TOKENS : officialDeepSeek ? DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS : 16_384)
   return {
     url: '/api/llm-proxy/chat/completions',
     headers: {
@@ -200,13 +273,23 @@ function buildStreamRequest(
     body: JSON.stringify({
       model: resolved.model,
       messages,
-      ...(!officialDeepSeek ? { temperature: opts.temperature ?? 0.5 } : {}),
+      ...(!omitTemperature ? { temperature: opts.temperature ?? 0.5 } : {}),
+      ...(officialGemini ? geminiThinkingBody(config.reasoning_level || 'high', resolved.model) : {}),
       ...(officialDeepSeek ? deepSeekThinkingBody(deepSeekLevel) : {}),
-      ...(officialMuse ? museChatThinkingBody(config.reasoning_level, resolved.model) : {}),
+      ...(officialMuse ? museChatThinkingBody(config.reasoning_level || 'high', resolved.model) : {}),
+      ...openAiReasoning,
       max_tokens: maxTokens,
       stream: true,
     }),
   }
+}
+
+function anthropicThinkingBudget(level: string | undefined): number {
+  const raw = String(level || 'high').trim().toLowerCase()
+  if (raw === 'low') return 4096
+  if (raw === 'medium') return 8192
+  if (raw === 'max') return 24576
+  return 16384
 }
 
 function buildAnthropicRequest(
@@ -216,6 +299,11 @@ function buildAnthropicRequest(
 ): StreamRequest {
   const system = messages.filter(item => item.role === 'system').map(item => item.content).join('\n\n')
   const chatMessages = messages.filter(item => item.role !== 'system')
+  const enableThinking = ANTHROPIC_THINKING_RE.test(config.model)
+  const budgetTokens = enableThinking ? anthropicThinkingBudget(config.reasoning_level) : 0
+  const maxTokens = enableThinking
+    ? Math.max(opts.maxTokens ?? 32_768, budgetTokens + 8192)
+    : opts.maxTokens ?? 16_384
   return {
     url: '/api/llm-proxy/v1/messages',
     headers: {
@@ -228,8 +316,10 @@ function buildAnthropicRequest(
       model: config.model,
       messages: chatMessages,
       ...(system ? { system } : {}),
-      temperature: opts.temperature ?? 0.5,
-      max_tokens: opts.maxTokens ?? 4096,
+      ...(enableThinking
+        ? { thinking: { type: 'enabled', budget_tokens: budgetTokens } }
+        : { temperature: opts.temperature ?? 0.5 }),
+      max_tokens: maxTokens,
       stream: true,
     }),
   }
@@ -242,9 +332,9 @@ function consumeDataLine(
   onDelta?: (chunk: string) => void,
 ): void {
   const trimmed = line.trim()
-  if (!trimmed.startsWith('data: ')) return
-  const payload = trimmed.slice(6)
-  if (payload === '[DONE]') return
+  if (!trimmed.startsWith('data:')) return
+  const payload = trimmed.slice(5).trim()
+  if (!payload || payload === '[DONE]') return
   try {
     const delta = extractStreamDelta(JSON.parse(payload), protocol)
     if (delta.text) {
@@ -258,6 +348,17 @@ function consumeDataLine(
   }
 }
 
+function extractTextFromContent(raw: unknown): string | undefined {
+  if (typeof raw === 'string') return raw
+  if (!Array.isArray(raw)) return undefined
+  const text = raw
+    .map((part) => (part && typeof part === 'object' && typeof (part as Record<string, unknown>).text === 'string'
+      ? (part as Record<string, unknown>).text as string
+      : ''))
+    .join('')
+  return text || undefined
+}
+
 function extractStreamDelta(json: unknown, protocol: StreamProtocol): Partial<StreamSegment> {
   if (!json || typeof json !== 'object') return {}
   if (protocol === 'anthropic') return { text: extractAnthropicDelta(json as Record<string, unknown>) }
@@ -267,12 +368,22 @@ function extractStreamDelta(json: unknown, protocol: StreamProtocol): Partial<St
   if (!first || typeof first !== 'object') return {}
   const choice = first as Record<string, unknown>
   const finishReason = typeof choice.finish_reason === 'string' ? choice.finish_reason : undefined
-  const delta = choice.delta
-  if (!delta || typeof delta !== 'object') return { finishReason }
-  const values = delta as Record<string, unknown>
+  const delta = choice.delta && typeof choice.delta === 'object'
+    ? (choice.delta as Record<string, unknown>)
+    : choice.message && typeof choice.message === 'object'
+      ? (choice.message as Record<string, unknown>)
+      : null
+  if (!delta) return { finishReason }
+  const reasoning = typeof delta.reasoning_content === 'string'
+    ? delta.reasoning_content
+    : typeof delta.reasoning === 'string'
+      ? delta.reasoning
+      : typeof delta.thought === 'string'
+        ? delta.thought
+        : undefined
   return {
-    text: typeof values.content === 'string' ? values.content : undefined,
-    reasoning: typeof values.reasoning_content === 'string' ? values.reasoning_content : undefined,
+    text: extractTextFromContent(delta.content),
+    reasoning,
     finishReason,
   }
 }

@@ -115,7 +115,7 @@ describe('resolveChatLanguageModel', () => {
 
     expect(resolved.transport).toBe('responses')
     expect(resolved.providerTools).toHaveProperty('web_search')
-    expect(resolved.maxOutputTokens).toBe(32768)
+    expect(resolved.maxOutputTokens).toBe(65536)
   })
 
   it('migrates retired official aliases to V4 Responses transport', () => {

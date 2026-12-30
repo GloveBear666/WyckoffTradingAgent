@@ -12,41 +12,10 @@ name: Desktop
 # 正式打包仍会构建并运行真实 Python payload，不能用 renderer-only 空壳代替。
 
 on:
-  # 手动触发：功能分支上要出候选安装包时用。
-  #
-  # 下面的 push/pull_request 只认 main 和 feature/visible，所以在别的分支上做完
-  # 一个能上手验的功能之后，没有任何办法拿到包 —— 只能先合进去，而「合进去才能验」
-  # 恰好是反的。这个入口让任意分支都能按需出包。
+  # 仅手动触发或打 desktop-v* 发布标签时运行，避免每次主干改动触发三平台 15 分钟桌面构建。
   workflow_dispatch:
   push:
-    branches: [main, feature/visible]
     tags: ["desktop-v*"]
-    paths:
-      - "desktop/**"
-      - "cli/**"
-      - "integrations/**"
-      - "agents/**"
-      - "core/**"
-      - "tools/**"
-      - "packaging/**"
-      - "scripts/build_python_ipc.*"
-      - "pyproject.toml"
-      - "uv.lock"
-      - ".github/workflows/desktop.yml"
-  pull_request:
-    branches: [main, feature/visible]
-    paths:
-      - "desktop/**"
-      - "cli/**"
-      - "integrations/**"
-      - "agents/**"
-      - "core/**"
-      - "tools/**"
-      - "packaging/**"
-      - "scripts/build_python_ipc.*"
-      - "pyproject.toml"
-      - "uv.lock"
-      - ".github/workflows/desktop.yml"
 
 permissions:
   contents: read

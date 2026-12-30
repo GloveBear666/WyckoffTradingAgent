@@ -67,7 +67,10 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "code": {"type": "string", "description": "美股或加密货币代码，如 'AAPL'、'NASDAQ:NVDA'、'AMEX:SPY'、'BINANCE:BTCUSDT'、'ETH-USD'"},
+                "code": {
+                    "type": "string",
+                    "description": "美股或加密货币代码，如 'AAPL'、'NASDAQ:NVDA'、'AMEX:SPY'、'BINANCE:BTCUSDT'、'ETH-USD'",
+                },
                 "mode": {
                     "type": "string",
                     "enum": ["diagnose", "price", "fundamental"],

@@ -116,14 +116,14 @@ export function createSelfHostApp() {
       headers,
       body,
       redirect: 'manual',
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(240_000),
     })
     if (upstream.status >= 300 && upstream.status < 400) {
       return c.json({ error: 'Upstream redirects are not allowed' }, 502)
     }
     const respHeaders = new Headers()
     upstream.headers.forEach((value, key) => {
-      if (!['transfer-encoding', 'content-encoding'].includes(key.toLowerCase())) respHeaders.set(key, value)
+      if (!['transfer-encoding', 'content-encoding', 'content-length'].includes(key.toLowerCase())) respHeaders.set(key, value)
     })
     const isGeminiSse =
       target.origin === 'https://generativelanguage.googleapis.com'
