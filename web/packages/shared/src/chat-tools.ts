@@ -15,7 +15,6 @@ import {
   isSupportedPortfolioCode,
   normalizeCode,
   normalizePortfolioCode,
-  normalizeTickFlowSymbol,
   type ValueSnapshot,
 } from './agent-market'
 import { buildValuePrompt, buildValueScore } from './agent-value'
@@ -69,7 +68,7 @@ export interface LLMToolConfig {
   base_url: string
 }
 
-export type KlineDataSource = 'tradingview' | 'tickflow' | 'tushare' | 'mixed' | 'none'
+export type KlineDataSource = 'tradingview' | 'mixed' | 'none'
 
 export interface KlineDataQuality {
   source: KlineDataSource
@@ -113,7 +112,7 @@ export const ANALYZE_STOCK_OUTPUT_SCHEMA = z.object({
   data_source: z.string().nullable().optional(),
   data_asof: z.string().nullable().optional(),
   data_quality: z.object({
-    source: z.enum(['tradingview', 'tickflow', 'tushare', 'mixed', 'none']),
+    source: z.enum(['tradingview', 'mixed', 'none']),
     latestTradingDate: z.string().nullable(),
     coverageStart: z.string().nullable(),
     coverageEnd: z.string().nullable(),
@@ -191,21 +190,19 @@ export function buildKlineDigest(data: KlineRow[]): string {
   return lines.join('\n')
 }
 
-export async function fetchUserDataKeys(deps: ToolDeps, userId: string): Promise<{ tickflow: string | null; tushare: string | null }> {
+export async function fetchUserDataKeys(
+  deps: ToolDeps,
+  userId: string,
+): Promise<{ tradingviewSessionId: string | null; tradingviewSessionSign: string | null }> {
   const { data } = await deps.supabase
     .from('user_settings')
-    .select('tickflow_api_key, tushare_token')
+    .select('tradingview_session_id, tradingview_session_id_sign')
     .eq('user_id', userId)
     .single()
   return {
-    tickflow: String(data?.tickflow_api_key || '').trim() || null,
-    tushare: String(data?.tushare_token || '').trim() || null,
+    tradingviewSessionId: String((data as Record<string, unknown> | null)?.tradingview_session_id || '').trim() || null,
+    tradingviewSessionSign: String((data as Record<string, unknown> | null)?.tradingview_session_id_sign || '').trim() || null,
   }
-}
-
-export async function fetchTickFlowKey(deps: ToolDeps, userId: string): Promise<string | null> {
-  const keys = await fetchUserDataKeys(deps, userId)
-  return keys.tickflow
 }
 
 type RawMarketWatchQuote = Record<string, unknown>
@@ -302,8 +299,8 @@ function numberFrom(row: RawMarketWatchQuote | undefined, keys: string[]): numbe
 export async function fetchKlineForAgentWithQuality(
   _deps: ToolDeps,
   code: string,
-  _keys: { tickflow?: string | null; tushare?: string | null },
-  _userId: string,
+  _keys: { tradingviewSessionId?: string | null; tradingviewSessionSign?: string | null } = {},
+  _userId = '',
 ): Promise<{ rows: KlineRow[]; quality: KlineDataQuality }> {
   if (isCnSymbol(code)) {
     return { rows: [], quality: buildKlineDataQuality('none', 320, []) }
@@ -326,13 +323,17 @@ export async function fetchKlineForAgentWithQuality(
 export async function fetchKlineForAgent(
   deps: ToolDeps,
   code: string,
-  keys: { tickflow: string | null; tushare: string | null },
-  userId: string,
+  keys: { tradingviewSessionId?: string | null; tradingviewSessionSign?: string | null } = {},
+  userId = '',
 ): Promise<KlineRow[]> {
   return (await fetchKlineForAgentWithQuality(deps, code, keys, userId)).rows
 }
 
-export async function fetchValueSnapshotForAgent(deps: ToolDeps, code: string, keys: { tickflow: string | null; tushare: string | null }): Promise<ValueSnapshot> {
+export async function fetchValueSnapshotForAgent(
+  deps: ToolDeps,
+  code: string,
+  keys: { tradingviewSessionId?: string | null } = {},
+): Promise<ValueSnapshot> {
   return fetchValueSnapshotWithFetch(deps.fetch, code, keys)
 }
 
@@ -354,33 +355,28 @@ export function buildValueAgentDigest(snapshot: ValueSnapshot): string {
 
 export async function fetchQuotes(
   deps: ToolDeps,
-  tickflowKey: string | null,
   stocks: { code: string | number }[],
 ): Promise<Record<string, Record<string, number>>> {
-  if (!tickflowKey || stocks.length === 0) return {}
+  if (stocks.length === 0) return {}
   try {
-    const symbols = stocks.map((r) => {
-      const portfolioCode = normalizePortfolioCode(r.code) || normalizeCode(r.code)
-      return normalizeTickFlowSymbol(portfolioCode)
-    }).join(',')
-    const resp = await deps.fetch(
-      `/api/llm-proxy/v1/quotes?symbols=${symbols}`,
-      { headers: { 'x-api-key': tickflowKey, 'X-Target-URL': 'https://api.tickflow.org' } },
-    )
-    if (!resp.ok) return {}
-    const json = await resp.json() as { data?: Record<string, number>[] }
+    const codes = stocks.map((r) => normalizePortfolioCode(r.code) || normalizeCode(r.code)).filter(Boolean)
+    const quotesMap = await fetchTradingViewQuotes(codes, deps.fetch)
     const result: Record<string, Record<string, number>> = {}
-    for (const row of (json.data || [])) {
-      const sym = String((row as Record<string, unknown>).symbol || '').toUpperCase()
-      if (!sym) continue
+    for (const [sym, q] of Object.entries(quotesMap)) {
+      const row: Record<string, number> = {
+        close: q.close ?? 0,
+        last_price: q.close ?? 0,
+        pct_chg: q.changePct ?? 0,
+        volume: q.volume ?? 0,
+      }
       result[sym] = row
-      const base = sym.split('.')[0] || ''
-      if (base) result[base] = row
       const portfolioCode = normalizePortfolioCode(sym)
       if (portfolioCode) result[portfolioCode] = row
     }
     return result
-  } catch { return {} }
+  } catch {
+    return {}
+  }
 }
 
 export async function execSearchStock(_deps: ToolDeps, _userId: string, query: string): Promise<string> {
@@ -1180,13 +1176,13 @@ function booleanValue(value: unknown): boolean | null {
   return typeof value === 'boolean' ? value : null
 }
 
-/** 取不复权实时最新价,只用于核对复权口径。取不到就返回 null,不猜。 */
-async function fetchLivePrice(deps: ToolDeps, code: string, tickflowKey: string | null): Promise<number | null> {
-  if (!tickflowKey) return null
-  const quotes = await fetchQuotes(deps, tickflowKey, [{ code }])
+/** 取实时最新价用于核对复权口径（TradingView）。取不到返回 null，不猜。 */
+async function fetchLivePrice(deps: ToolDeps, code: string): Promise<number | null> {
+  const quotes = await fetchQuotes(deps, [{ code }])
     .catch((): Record<string, Record<string, number>> => ({}))
+  const tvSym = normalizeTradingViewSymbol(code)
   const normalized = normalizePortfolioCode(code) || normalizeCode(code)
-  const row = quotes[normalized] || quotes[normalizeTickFlowSymbol(normalized)]
+  const row = quotes[tvSym] || quotes[normalized]
   if (!row) return null
   const price = row.last_price || row.close || row.last || row.price || row.current || 0
   return Number.isFinite(price) && price > 0 ? price : null
@@ -1210,7 +1206,7 @@ export async function execAnalyzeStock(
 
   const basisNote = formatPriceBasisNote(checkPriceBasis(
     kline[kline.length - 1]?.close ?? null,
-    await fetchLivePrice(deps, code, keys.tickflow),
+    await fetchLivePrice(deps, code),
   ))
   const digest = [
     `数据来源：${quality.source === 'tradingview' ? 'TradingView' : quality.source}`,

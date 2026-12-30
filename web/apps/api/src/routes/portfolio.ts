@@ -93,13 +93,6 @@ portfolioRoutes.put('/', async (c) => {
   const valuation = await refreshPortfolioTotalEquity(
     { supabase, fetch: globalThis.fetch },
     auth.userId,
-    {
-      quoteEndpoint: `${(c.env.TICKFLOW_API_BASE || 'https://api.tickflow.org').replace(/\/$/, '')}/v1/quotes`,
-      cnyRates: {
-        HKD: positiveRate(c.env.PORTFOLIO_HKD_CNY_RATE),
-        USD: positiveRate(c.env.PORTFOLIO_USD_CNY_RATE),
-      },
-    },
   )
   const result = await loadPortfolio(supabase, auth.userId)
   if (result.error) return c.json({ error: result.error }, 500)
@@ -148,11 +141,6 @@ async function loadPortfolio(supabase: ReturnType<typeof createUserSupabase>, us
       positions: positions.success ? positions.data : [],
     },
   }
-}
-
-function positiveRate(raw: string | undefined): number | undefined {
-  const value = Number(raw || 0)
-  return Number.isFinite(value) && value > 0 ? value : undefined
 }
 
 export async function savePortfolio(

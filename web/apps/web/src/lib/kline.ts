@@ -30,40 +30,29 @@ export async function fetchKlineViaTradingView(code: string, bars = 320, interva
     .slice(-bars)
 }
 
-// Backward-compatible alias so callers do not break while switching completely to TradingView.
-export async function fetchKlineViaTickFlow(code: string, _apiKey?: string): Promise<KlineRow[]> {
-  return fetchKlineViaTradingView(code)
-}
-
 export async function getUserDataKeys(userId: string): Promise<{
   tradingviewSessionId: string | null
-  tickflow: string | null
-  tushare: string | null
 }> {
   if (isSelfHostWeb) {
     const resp = await fetch(apiUrl('/api/settings')).catch(() => null)
     const data = resp?.ok ? ((await resp.json().catch(() => ({}))) as Record<string, unknown>) : {}
     return {
       tradingviewSessionId: String(data.tradingview_session_id || '').trim() || 'public',
-      tickflow: null,
-      tushare: null,
     }
   }
   const { data } = await supabase
     .from('user_settings')
-    .select('tradingview_session_id, tickflow_api_key, tushare_token')
+    .select('tradingview_session_id')
     .eq('user_id', userId)
     .single()
   return {
     tradingviewSessionId: String((data as Record<string, unknown> | null)?.tradingview_session_id || '').trim() || 'public',
-    tickflow: String(data?.tickflow_api_key || '').trim() || null,
-    tushare: String(data?.tushare_token || '').trim() || null,
   }
 }
 
 export async function fetchKlineWithQuality(
   code: string,
-  _keys: { tradingviewSessionId?: string | null; tickflow?: string | null; tushare?: string | null } = {},
+  _keys: { tradingviewSessionId?: string | null } = {},
   _userId = '',
 ): Promise<{ data: KlineRow[]; quality: KlineDataQuality }> {
   const rows = await fetchKlineViaTradingView(code, 320, '1D')
@@ -75,7 +64,7 @@ export async function fetchKlineWithQuality(
 
 export async function fetchKline(
   code: string,
-  keys: { tradingviewSessionId?: string | null; tickflow?: string | null; tushare?: string | null } = {},
+  keys: { tradingviewSessionId?: string | null } = {},
   userId = '',
 ): Promise<KlineRow[]> {
   return (await fetchKlineWithQuality(code, keys, userId)).data

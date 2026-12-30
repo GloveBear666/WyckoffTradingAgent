@@ -4,12 +4,11 @@ import { refreshPortfolioTotalEquity } from '@wyckoff/shared'
 function createSupabase() {
   const updates: Record<string, unknown>[] = []
   const rows: Record<string, unknown> = {
-    portfolios: { data: { free_cash: 25_000 }, error: null },
+    portfolios: { data: { free_cash: 10_000 }, error: null },
     portfolio_positions: {
-      data: [{ code: '600519', shares: 10 }, { code: '06881.HK', shares: 1000 }],
+      data: [{ code: 'AAPL', shares: 10 }, { code: 'BTCUSDT', shares: 0.5 }],
       error: null,
     },
-    user_settings: { data: { tickflow_api_key: 'key' }, error: null },
   }
   return {
     updates,
@@ -33,38 +32,32 @@ function createSupabase() {
   }
 }
 
-describe('refreshPortfolioTotalEquity', () => {
-  it('uses TickFlow last_price and converts HKD with the official CNY cross rate', async () => {
+describe('refreshPortfolioTotalEquity (TradingView USD valuation)', () => {
+  it('uses TradingView scanner quotes for US stocks and Crypto', async () => {
     const supabase = createSupabase()
     const fetcher = vi.fn(async (input: string | URL | Request) => {
       const url = String(input)
-      if (url.includes('/v1/quotes')) {
-        return Response.json({
-          data: [
-            { symbol: '600519.SH', last_price: 1500 },
-            { symbol: '06881.HK', last_price: 7.63 },
-          ],
-        })
+      if (url.includes('/america/scan')) {
+        return Response.json({ data: [{ s: 'NASDAQ:AAPL', d: ['AAPL', 'Apple', 198, 202, 197, 200, 1.5, 1000, 200000] }] })
       }
-      return Response.json([{ base: 'CNY', quote: 'HKD', rate: 1.1627906977 }])
+      if (url.includes('/crypto/scan')) {
+        return Response.json({ data: [{ s: 'BINANCE:BTCUSDT', d: ['BTCUSDT', 'Bitcoin', 79000, 81000, 78500, 80000, 2.0, 500, 40000000] }] })
+      }
+      return Response.json({ data: [] })
     })
 
     const result = await refreshPortfolioTotalEquity(
       { supabase: supabase.client as never, fetch: fetcher as never },
       'u1',
-      { quoteEndpoint: 'https://api.tickflow.org/v1/quotes' },
     )
 
-    expect(result).toMatchObject({ ok: true, totalEquity: 46_561.8 })
-    expect(supabase.updates[0]).toMatchObject({ total_equity: 46_561.8 })
+    expect(result).toMatchObject({ ok: true, totalEquity: 52_000 })
+    expect(supabase.updates[0]).toMatchObject({ total_equity: 52_000 })
   })
 
   it('does not overwrite total_equity when any quote is missing', async () => {
     const supabase = createSupabase()
-    const fetcher = vi.fn(async (input: string | URL | Request) => {
-      if (String(input).includes('/v1/quotes')) return Response.json({ data: [] })
-      return Response.json([])
-    })
+    const fetcher = vi.fn(async () => Response.json({ data: [] }))
 
     const result = await refreshPortfolioTotalEquity(
       { supabase: supabase.client as never, fetch: fetcher as never },

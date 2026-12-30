@@ -547,13 +547,10 @@ def _fetch_intraday_if_extreme_day(code: str, normalized_df) -> Any:
     if prev_close <= 0 or (latest_close / prev_close - 1.0) * 100.0 > _EXTREME_DAY_CHANGE_PCT:
         return None
 
-    api_key = os.getenv("TICKFLOW_API_KEY", "").strip()
-    if not api_key:
-        return None
     try:
-        from integrations.tickflow_client import TickFlowClient
+        from integrations.data_source_tradingview import TradingViewClient
 
-        return TickFlowClient(api_key=api_key).get_intraday(code, period="1m", count=500)
+        return TradingViewClient().get_bars(code, interval="5", bars=120)
     except Exception:
         logger.warning("failed to fetch intraday data for extreme-day diagnosis: %s", code, exc_info=True)
         return None

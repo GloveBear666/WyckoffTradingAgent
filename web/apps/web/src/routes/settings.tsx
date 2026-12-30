@@ -256,8 +256,8 @@ function useSettingsCapabilityView(
   const savedModelConfig = savedSnapshot.configs[savedSnapshot.chatProvider]
   const settingsCapabilities = useMemo(
     () => buildSettingsCapabilityRows({
-      tickflow: tradingviewSessionId || 'tradingview-public',
-      savedTickflow: savedSnapshot.tradingviewSessionId || 'tradingview-public',
+      tradingview: tradingviewSessionId || 'tradingview-public',
+      savedTradingview: savedSnapshot.tradingviewSessionId || 'tradingview-public',
       modelProviderLabel: PROVIDER_LABELS[chatProvider],
       modelConfig: activeModelConfig,
       savedModelConfig,

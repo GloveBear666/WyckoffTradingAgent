@@ -22,8 +22,6 @@ export interface UserSettings {
   dingtalk_webhook?: string
   tradingview_session_id?: string
   tradingview_session_id_sign?: string
-  tushare_token?: string
-  tickflow_api_key?: string
   tg_bot_token?: string
   tg_chat_id?: string
 }

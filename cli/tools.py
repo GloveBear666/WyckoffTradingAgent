@@ -49,13 +49,13 @@ _EN_NEGATION = frozenset({"no", "n", "否"})
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "name": "search_stock_by_name",
-        "description": "根据关键词搜索 A 股 / ETF / 美股 / 港股，支持名称、代码、常见中文别名和 TickFlow 标准代码。最多返回 10 条。",
+        "description": "根据关键词搜索美股、美股 ETF 与加密货币（已排除中国 A 股/港股），支持名称、Ticker 与 TradingView 代码，最多返回 10 条。",
         "parameters": {
             "type": "object",
             "properties": {
                 "keyword": {
                     "type": "string",
-                    "description": "搜索关键词，如 '宁德'、'300750'、'纳指100'、'苹果'、'AAPL.US'、'00700.HK'",
+                    "description": "搜索关键词，如 '苹果'、'AAPL'、'NVDA'、'SPY'、'BTC'、'BINANCE:BTCUSDT'",
                 },
             },
             "required": ["keyword"],
@@ -63,11 +63,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
     {
         "name": "analyze_stock",
-        "description": "分析单只股票：A 股/ETF 支持 6 位代码；美股/港股使用 TickFlow 标准代码。支持 Wyckoff 健康诊断、近期行情或基本面质量查询。",
+        "description": "分析单只美股或加密货币（TradingView 数据源，已排除中国 A 股）。支持 Wyckoff 健康诊断、近期行情或基本面质量查询。",
         "parameters": {
             "type": "object",
             "properties": {
-                "code": {"type": "string", "description": "股票代码，如 '000001'、'513100'、'AAPL.US'、'00700.HK'"},
+                "code": {"type": "string", "description": "美股或加密货币代码，如 'AAPL'、'NASDAQ:NVDA'、'AMEX:SPY'、'BINANCE:BTCUSDT'、'ETH-USD'"},
                 "mode": {
                     "type": "string",
                     "enum": ["diagnose", "price", "fundamental"],
@@ -161,7 +161,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 },
                 "financial_metrics": {
                     "type": "boolean",
-                    "description": "可选。聊天快扫默认跳过 TickFlow 财务指标以提升速度；明确需要财务过滤/完整复核时传 true。",
+                    "description": "可选。聊天快扫默认跳过基本面财务指标以提升速度；明确需要财务过滤/完整复核时传 true。",
                 },
             },
         },

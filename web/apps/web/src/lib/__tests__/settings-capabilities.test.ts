@@ -15,14 +15,15 @@ function findRow(rows: SettingsCapabilityRow[], id: SettingsCapabilityId): Setti
 describe('settings capabilities', () => {
   it('marks key settings missing when credentials are empty', () => {
     const rows = buildSettingsCapabilityRows({
-      tickflow: '',
-      savedTickflow: '',
-      modelProviderLabel: 'DeepSeek',
+      tradingview: '',
+      savedTradingview: '',
+      modelProviderLabel: 'Google Gemini',
       modelConfig: { api_key: '', model: '' },
       savedModelConfig: { api_key: '', model: '' },
     })
     const summary = summarizeSettingsCapabilities(rows)
 
+    expect(findRow(rows, 'market-data').name).toBe('TradingView')
     expect(findRow(rows, 'market-data').status).toBe('missing_config')
     expect(findRow(rows, 'reading-model').status).toBe('missing_config')
     expect(summary).toMatchObject({
@@ -37,21 +38,21 @@ describe('settings capabilities', () => {
     })
   })
 
-  it('marks filled-but-unsaved credentials as amber unsaved, not ready', () => {
+  it('marks filled-but-unsaved credentials as unsaved, not ready', () => {
     const rows = buildSettingsCapabilityRows({
-      tickflow: ' tf-key ',
-      savedTickflow: '',
-      modelProviderLabel: 'DeepSeek',
-      modelConfig: { api_key: 'deepseek-key', model: 'deepseek-v4-flash' },
+      tradingview: ' tv-session ',
+      savedTradingview: '',
+      modelProviderLabel: 'Google Gemini',
+      modelConfig: { api_key: 'gemini-key', model: 'gemini-2.5-flash' },
       savedModelConfig: { api_key: '', model: '' },
     })
-    const tickflow = findRow(rows, 'market-data')
+    const market = findRow(rows, 'market-data')
     const model = findRow(rows, 'reading-model')
     const summary = summarizeSettingsCapabilities(rows)
 
-    expect(tickflow.status).toBe('unsaved')
-    expect(tickflow.isReady).toBe(false)
-    expect(tickflow.isUnsaved).toBe(true)
+    expect(market.status).toBe('unsaved')
+    expect(market.isReady).toBe(false)
+    expect(market.isUnsaved).toBe(true)
     expect(model.status).toBe('unsaved')
     expect(summary).toMatchObject({
       readyCount: 0,
@@ -64,51 +65,51 @@ describe('settings capabilities', () => {
     })
   })
 
-  it('treats TickFlow as ready only after saved credentials match the draft', () => {
+  it('treats TradingView as ready after saved credentials match the draft', () => {
     const rows = buildSettingsCapabilityRows({
-      tickflow: ' tf-key ',
-      savedTickflow: 'tf-key',
-      modelProviderLabel: 'DeepSeek',
+      tradingview: ' tv-session ',
+      savedTradingview: 'tv-session',
+      modelProviderLabel: 'Meta Muse',
       modelConfig: { api_key: '', model: '' },
       savedModelConfig: { api_key: '', model: '' },
     })
-    const tickflow = findRow(rows, 'market-data')
+    const market = findRow(rows, 'market-data')
     const summary = summarizeSettingsCapabilities(rows)
 
-    expect(tickflow.status).toBe('ready')
-    expect(tickflow.isReady).toBe(true)
-    expect(tickflow.priority).toBe('primary')
+    expect(market.status).toBe('ready')
+    expect(market.isReady).toBe(true)
+    expect(market.priority).toBe('primary')
     expect(summary.hasCrossMarketKline).toBe(true)
     expect(summary.readyCount).toBe(1)
   })
 
   it('requires both an API key and model name for the reading model', () => {
     const missingModelRows = buildSettingsCapabilityRows({
-      tickflow: '',
-      savedTickflow: '',
-      modelProviderLabel: 'DeepSeek',
-      modelConfig: { api_key: 'deepseek-key', model: '' },
+      tradingview: '',
+      savedTradingview: '',
+      modelProviderLabel: 'Google Gemini',
+      modelConfig: { api_key: 'gemini-key', model: '' },
       savedModelConfig: { api_key: '', model: '' },
     })
     const readyRows = buildSettingsCapabilityRows({
-      tickflow: '',
-      savedTickflow: '',
-      modelProviderLabel: 'DeepSeek',
-      modelConfig: { api_key: 'deepseek-key', model: 'deepseek-v4-flash' },
-      savedModelConfig: { api_key: 'deepseek-key', model: 'deepseek-v4-flash' },
+      tradingview: '',
+      savedTradingview: '',
+      modelProviderLabel: 'Google Gemini',
+      modelConfig: { api_key: 'gemini-key', model: 'gemini-2.5-flash' },
+      savedModelConfig: { api_key: 'gemini-key', model: 'gemini-2.5-flash' },
     })
 
     expect(findRow(missingModelRows, 'reading-model').status).toBe('missing_config')
     expect(findRow(readyRows, 'reading-model').status).toBe('ready')
-    expect(findRow(readyRows, 'reading-model').badgeLabels).toEqual(['deepseek-v4-flash'])
+    expect(findRow(readyRows, 'reading-model').badgeLabels).toEqual(['gemini-2.5-flash'])
   })
 
   it('marks model unsaved when provider switched before save', () => {
     const rows = buildSettingsCapabilityRows({
-      tickflow: 'tf-key',
-      savedTickflow: 'tf-key',
-      modelProviderLabel: 'DeepSeek',
-      modelConfig: { api_key: 'deepseek-key', model: 'deepseek-v4-flash' },
+      tradingview: 'tradingview-public',
+      savedTradingview: 'tradingview-public',
+      modelProviderLabel: 'Meta Muse',
+      modelConfig: { api_key: 'muse-key', model: 'muse-spark-1.3' },
       savedModelConfig: { api_key: 'old-key', model: 'old-model' },
       providerMatchesSaved: false,
     })
@@ -119,11 +120,11 @@ describe('settings capabilities', () => {
 
   it('summarizes fully configured key settings', () => {
     const rows = buildSettingsCapabilityRows({
-      tickflow: 'tf-key',
-      savedTickflow: 'tf-key',
-      modelProviderLabel: 'DeepSeek',
-      modelConfig: { api_key: 'deepseek-key', model: 'deepseek-v4-flash' },
-      savedModelConfig: { api_key: 'deepseek-key', model: 'deepseek-v4-flash' },
+      tradingview: 'tradingview-public',
+      savedTradingview: 'tradingview-public',
+      modelProviderLabel: 'Google Gemini',
+      modelConfig: { api_key: 'gemini-key', model: 'gemini-2.5-flash' },
+      savedModelConfig: { api_key: 'gemini-key', model: 'gemini-2.5-flash' },
     })
 
     expect(summarizeSettingsCapabilities(rows)).toMatchObject({

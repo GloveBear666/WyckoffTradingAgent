@@ -2,8 +2,8 @@
 
 ## 为什么需要这条链路
 
-用户可能在 web 端配好了模型（Gemini / OpenAI / DeepSeek / Anthropic）和行情数据源
-（TickFlow）。桌面端登录之后如果不拉下来，界面上仍然是「未配置模型」—— 用户会以为
+用户可能在 web 端配好了模型（Gemini / Meta Muse / OpenAI / DeepSeek / Anthropic）和行情数据源
+（TradingView）。桌面端登录之后如果不拉下来，界面上仍然是「未配置模型」—— 用户会以为
 登录没生效，或者以为要再配一遍。
 
 **这是一条新链路，不是接线。** Python 侧从来没读过 `user_settings` 表：本地配置
@@ -34,8 +34,6 @@ logger = logging.getLogger(__name__)
 _DATA_SOURCE_KEYS = {
     "tradingview_session_id": "tradingview_session_id",
     "tradingview_session_id_sign": "tradingview_session_id_sign",
-    "tickflow_api_key": "tickflow_api_key",
-    "tushare_token": "tushare_token",
 }
 
 # provider 名 → 云端列前缀。本地 models 列表里的 provider_name 用左边这套。

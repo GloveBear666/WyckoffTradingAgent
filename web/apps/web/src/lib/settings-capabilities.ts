@@ -11,8 +11,8 @@ export interface SettingsCapabilityCredentials {
 }
 
 export interface SettingsCapabilityInput {
-  tickflow?: string | null
-  savedTickflow?: string | null
+  tradingview?: string | null
+  savedTradingview?: string | null
   modelProviderLabel: string
   modelConfig?: SettingsCapabilityCredentials
   savedModelConfig?: SettingsCapabilityCredentials
@@ -52,17 +52,17 @@ export interface SettingsCapabilitySummary {
 
 const MARKET_DATA_CAPABILITY = {
   id: 'market-data',
-  name: 'TickFlow',
+  name: 'TradingView',
   priority: 'primary',
   priorityLabelKey: 'settings.capabilityCategoryData',
-  badgeLabelKeys: ['settings.marketCn', 'settings.marketUs', 'settings.marketHk'],
+  badgeLabelKeys: ['settings.marketUs', 'settings.marketCrypto'],
   capabilityLabelKeys: [
     'settings.capabilityDailyKline',
     'settings.capabilityFundamentals',
     'settings.capabilityExport',
     'settings.capabilityCrossMarket',
   ],
-  noteKey: 'settings.tickflowCapabilityNote',
+  noteKey: 'settings.marketDataCapabilityNote',
 } satisfies SettingsCapabilityDefinition
 
 export function buildSettingsCapabilityRows(input: SettingsCapabilityInput): SettingsCapabilityRow[] {
@@ -70,9 +70,9 @@ export function buildSettingsCapabilityRows(input: SettingsCapabilityInput): Set
   return [
     buildCredentialRow(
       MARKET_DATA_CAPABILITY,
-      hasCredential(input.tickflow),
-      hasCredential(input.savedTickflow),
-      normalize(input.tickflow) === normalize(input.savedTickflow),
+      hasCredential(input.tradingview),
+      hasCredential(input.savedTradingview),
+      normalize(input.tradingview) === normalize(input.savedTradingview),
     ),
     buildCredentialRow(
       {

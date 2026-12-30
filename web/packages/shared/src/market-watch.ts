@@ -1,4 +1,5 @@
-import { normalizeCode, normalizeTickFlowSymbol } from './agent-market'
+import { normalizeCode } from './agent-market'
+import { normalizeTradingViewSymbol } from './tradingview'
 
 export type MarketWatchState = 'ready' | 'unavailable' | 'empty'
 export const MARKET_WATCH_CACHE_TTL_MS = 45_000
@@ -15,7 +16,7 @@ export interface MarketWatchQuote {
 
 export interface MarketWatchSnapshot {
   state: MarketWatchState
-  source: 'tradingview' | 'tickflow' | 'none'
+  source: 'tradingview' | 'none'
   requestedCodes: string[]
   quotes: MarketWatchQuote[]
   fetchedAt: string
@@ -29,7 +30,11 @@ export function normalizeMarketWatchCode(code: string): string {
 
 export function marketWatchSymbol(code: string): string {
   const normalized = normalizeMarketWatchCode(code)
-  return /^\d{6}$/.test(normalized) ? normalizeTickFlowSymbol(normalized) : normalized
+  try {
+    return normalizeTradingViewSymbol(normalized)
+  } catch {
+    return normalized
+  }
 }
 
 export function selectMarketWatchCodes(
@@ -51,7 +56,7 @@ export function selectMarketWatchCodes(
     const baseCode = code.split('.')[0] || code
     const name = item.name.toUpperCase()
     return normalizedQuery.includes(code)
-      || (baseCode.length >= 5 && normalizedQuery.includes(baseCode))
+      || (baseCode.length >= 3 && normalizedQuery.includes(baseCode))
       || (name.length >= 2 && normalizedQuery.includes(name))
   }).map((item) => item.code)
   if (mentioned.length > 0) return Array.from(new Set(mentioned))
@@ -68,14 +73,14 @@ export function readFreshMarketWatchSnapshot(
   const expectedCodes = normalizeCodes(requestedCodes)
   const cachedCodes = normalizeCodes(Array.isArray(raw.requestedCodes) ? raw.requestedCodes.filter((code): code is string => typeof code === 'string') : [])
   if (expectedCodes.length === 0 || !sameCodes(expectedCodes, cachedCodes)) return null
-  if (raw.state !== 'ready' || raw.source !== 'tickflow' || typeof raw.fetchedAt !== 'string') return null
+  if (raw.state !== 'ready' || raw.source !== 'tradingview' || typeof raw.fetchedAt !== 'string') return null
   const fetchedAtMs = Date.parse(raw.fetchedAt)
   if (!Number.isFinite(fetchedAtMs) || now - fetchedAtMs < -5_000 || now - fetchedAtMs > MARKET_WATCH_CACHE_TTL_MS) return null
   if (!Array.isArray(raw.quotes) || raw.quotes.length !== expectedCodes.length) return null
 
-  const quotes = raw.quotes.map((value): MarketWatchQuote | null => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-    const quote = value as Record<string, unknown>
+  const quotes = raw.quotes.map((item): MarketWatchQuote | null => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+    const quote = item as Record<string, unknown>
     const requestedCode = typeof quote.requestedCode === 'string' ? normalizeMarketWatchCode(quote.requestedCode) : ''
     const symbol = typeof quote.symbol === 'string' ? quote.symbol : ''
     if (!expectedCodes.includes(requestedCode) || symbol !== marketWatchSymbol(requestedCode)) return null
@@ -96,7 +101,7 @@ export function readFreshMarketWatchSnapshot(
   if (!sameCodes(expectedCodes, normalizedQuotes.map((quote) => quote.requestedCode))) return null
   return {
     state: 'ready',
-    source: 'tickflow',
+    source: 'tradingview',
     requestedCodes: expectedCodes,
     quotes: normalizedQuotes,
     fetchedAt: raw.fetchedAt,
@@ -124,7 +129,7 @@ export function formatMarketWatchContext(snapshot: MarketWatchSnapshot, selected
   if (snapshot.state === 'unavailable') {
     return [
       '## 观察篮临时行情',
-      `本轮没有成功取得观察篮最新报价。原因：${snapshot.message || '数据源暂时不可用'}。`,
+      `本轮没有成功取得观察篮最新报价。原因：${snapshot.message || 'TradingView 数据源暂时不可用'}。`,
       '不要根据缺失的报价猜测价格或涨跌幅；如果需要实时数据，应明确说明当前数据不可用。',
     ].join('\n')
   }
@@ -133,16 +138,16 @@ export function formatMarketWatchContext(snapshot: MarketWatchSnapshot, selected
   const rows = snapshot.quotes
     .filter((quote) => !selected || selected.has(quote.requestedCode))
     .map((quote) => {
-    const price = quote.price == null ? '暂无' : quote.price.toFixed(4).replace(/\.?0+$/, '')
-    const change = quote.changePct == null ? '暂无' : `${quote.changePct >= 0 ? '+' : ''}${quote.changePct.toFixed(2)}%`
-    const volume = quote.volume == null ? '暂无' : String(Math.round(quote.volume))
+      const price = quote.price == null ? '暂无' : quote.price.toFixed(4).replace(/\.?0+$/, '')
+      const change = quote.changePct == null ? '暂无' : `${quote.changePct >= 0 ? '+' : ''}${quote.changePct.toFixed(2)}%`
+      const volume = quote.volume == null ? '暂无' : String(Math.round(quote.volume))
       return `${quote.requestedCode} | 最新价=${price} | 涨跌幅=${change} | 成交量=${volume} | 时间=${quote.asOf || snapshot.fetchedAt}`
     })
   if (rows.length === 0) return ''
 
   return [
-    `## 观察篮临时行情（${snapshot.fromCache ? '来自浏览器缓存，仍在有效期内' : '刚从 TickFlow 更新'}，不写入数据库）`,
-    `行情来源：${snapshot.fromCache ? '浏览器本地缓存' : 'TickFlow'}；快照时间：${snapshot.fetchedAt}。这是最新可用行情，不一定是实时成交价。`,
+    `## 观察篮临时行情（${snapshot.fromCache ? '来自浏览器缓存，仍在有效期内' : '刚从 TradingView 更新'}，不写入数据库）`,
+    `行情来源：${snapshot.fromCache ? '浏览器本地缓存' : 'TradingView'}；快照时间：${snapshot.fetchedAt}。这是最新可用行情，不一定是实时成交价。`,
     '以下是与用户当前问题相关的观察篮报价。只能引用返回的数字，不要把缺失值补成估算值。',
     '代码 | 最新价 | 涨跌幅 | 成交量 | 时间',
     ...rows,

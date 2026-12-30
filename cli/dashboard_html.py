@@ -245,7 +245,6 @@ zh:{
   view:'查看',back:'返回列表',session:'会话',no_messages:'暂无消息',
   no_recs:'暂无复盘记录',no_signals:'暂无信号',
   confirm_del_rec:'确认删除复盘记录：',confirm_del_sig:'确认删除信号记录：',confirm_del_session:'确认删除整个会话？会话 ID：',
-  buy_links:'购买 API Key',buy_tickflow:'数据源（TickFlow）',buy_llm:'大模型（1Route）',
   tab_content:'内容',tab_runtime:'调用链',no_runtime:'无调用链数据（需重新对话后可见）',
 },
 en:{
@@ -273,7 +272,6 @@ en:{
   view:'VIEW',back:'Back to sessions',session:'Session',no_messages:'No messages',
   no_recs:'No recommendations',no_signals:'No signals',
   confirm_del_rec:'Delete recommendation: ',confirm_del_sig:'Delete signal: ',confirm_del_session:'Delete entire session? ID: ',
-  buy_links:'Get API Keys',buy_tickflow:'Data Source (TickFlow)',buy_llm:'LLM API (1Route)',
   tab_content:'Content',tab_runtime:'Runtime',no_runtime:'No runtime data (available after new conversations)',
 }};
 let _lang = localStorage.getItem('wk_lang') || 'zh';

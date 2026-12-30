@@ -33,15 +33,15 @@ const translations: Partial<Record<TranslationKey, string>> = {
   'analysis.valueRiskCashWeak': '经营现金流偏弱',
   'analysis.valueRiskProfitCashFlowDivergence': '净利润增长但经营现金流负',
   'analysis.valueRiskWeakCashEarnings': '利润现金含量偏弱',
-  'analysis.valueUnsupported': '价值面快照先支持 A 股。',
-  'analysis.valueMissingSource': '需要 TickFlow 或 Tushare 数据源后展示价值面。',
+  'analysis.valueUnsupported': '当前标的不支持基本面快照（加密货币仅做量价结构分析）。',
+  'analysis.valueMissingSource': 'TradingView 暂未返回该标的基本面指标。',
   'analysis.valueUnavailable': '暂无可用基本面数据。',
 }
 
 const t: Translate = (key) => translations[key] ?? key
 
-function snapshot(metrics: FundamentalMetric | null, source: ValueSnapshot['source'] = 'tickflow'): ValueSnapshot {
-  return { symbol: '600519.SH', source, metrics, reason: metrics ? undefined : 'not-found' }
+function snapshot(metrics: FundamentalMetric | null, source: ValueSnapshot['source'] = 'tradingview'): ValueSnapshot {
+  return { symbol: 'NASDAQ:AAPL', source, metrics, reason: metrics ? undefined : 'not-found' }
 }
 
 describe('value analysis helpers', () => {
@@ -79,11 +79,10 @@ describe('value analysis helpers', () => {
   })
 
   it('formats sources and unavailable reasons', () => {
-    expect(sourceLabel(snapshot(null, 'tickflow'))).toBe('TickFlow')
-    expect(sourceLabel(snapshot(null, 'tushare'))).toBe('Tushare')
+    expect(sourceLabel(snapshot(null, 'tradingview'))).toBe('TradingView')
     expect(sourceLabel(snapshot(null, 'none'))).toBe('--')
-    expect(valueUnavailableText('missing-source', t)).toContain('TickFlow')
-    expect(valueUnavailableText('unsupported-market', t)).toContain('A 股')
+    expect(valueUnavailableText('missing-source', t)).toContain('TradingView')
+    expect(valueUnavailableText('unsupported-market', t)).toContain('基本面')
   })
 
   it('formats metric tones and percentages', () => {
@@ -113,7 +112,7 @@ describe('value analysis helpers', () => {
     const prompt = buildValuePrompt(snapshot(metrics))
     const digest = buildValueDigest(snapshot(metrics))
 
-    expect(prompt).toContain('价值面摘要（来源：TickFlow，报告期：2026-03-31）')
+    expect(prompt).toContain('价值面摘要（来源：TradingView，报告期：2026-03-31）')
     expect(prompt).toContain('ROE=18.20%')
     expect(prompt).toContain('数据质量：数据完整（6/6 核心字段')
     expect(prompt).toContain('EPS=12.34')

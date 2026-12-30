@@ -20,13 +20,11 @@ export type ValueSnapshotReason = 'unsupported-market' | 'missing-source' | 'not
 
 export interface ValueSnapshot {
   symbol: string
-  source: 'tradingview' | 'tickflow' | 'tushare' | 'none'
+  source: 'tradingview' | 'none'
   metrics: FundamentalMetric | null
   reason?: ValueSnapshotReason
   fetched_at?: string
 }
-
-export const TICKFLOW_PURCHASE = ''
 
 type Fetcher = typeof globalThis.fetch
 
@@ -52,10 +50,6 @@ export function isUsEquitySymbol(code: string): boolean {
   if (!c || isCnSymbol(c) || isCryptoSymbol(c) || /\.(SH|SZ|BJ|HK)$/.test(c)) return false
   if (/^(?:NASDAQ|NYSE|AMEX|ARCA|BATS|CBOE|TVC|SP|DJ):[A-Z0-9.-]{1,16}$/.test(c)) return true
   return /^[A-Z][A-Z0-9.-]{0,15}(?:\.US)?$/.test(c)
-}
-
-export function isTickFlowMarketSymbol(code: string): boolean {
-  return isUsEquitySymbol(code) || isCryptoSymbol(code)
 }
 
 export function isSupportedKlineCode(code: string): boolean {
@@ -95,18 +89,10 @@ export function detectMarket(code: string): 'us' | 'crypto' {
   return isCryptoSymbol(code) ? 'crypto' : 'us'
 }
 
-export function normalizeTickFlowSymbol(code: string): string {
-  return normalizePortfolioCode(code) || code.trim().toUpperCase()
-}
-
-export function normalizeTushareCode(code: string): string {
-  return code.trim().toUpperCase()
-}
-
 export async function fetchValueSnapshotWithFetch(
   fetcher: Fetcher,
   code: string,
-  _keys: { tickflow?: string | null; tushare?: string | null } = {},
+  _keys: { tradingviewSessionId?: string | null } = {},
 ): Promise<ValueSnapshot> {
   const fetched_at = new Date().toISOString()
   if (!isSupportedKlineCode(code)) {

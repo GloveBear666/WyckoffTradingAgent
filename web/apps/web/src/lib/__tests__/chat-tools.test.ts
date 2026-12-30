@@ -102,8 +102,8 @@ describe('buildKlineDigest', () => {
 describe('buildValueAgentDigest', () => {
   it('adds score signals to the compact value prompt', () => {
     const digest = buildValueAgentDigest({
-      symbol: '600519.SH',
-      source: 'tickflow',
+      symbol: 'NASDAQ:AAPL',
+      source: 'tradingview',
       metrics: {
         period_end: '2026-03-31',
         roe: 18.2,
@@ -115,7 +115,7 @@ describe('buildValueAgentDigest', () => {
       },
     })
 
-    expect(digest).toContain('价值面摘要（来源：TickFlow，报告期：2026-03-31）')
+    expect(digest).toContain('价值面摘要（来源：TradingView，报告期：2026-03-31）')
     expect(digest).toContain('ROE=18.20%')
     expect(digest).toContain('价值面评级：稳健')
     expect(digest).toContain('质量信号：')
@@ -125,8 +125,8 @@ describe('buildValueAgentDigest', () => {
 
   it('appends a severe-risk warning for distressed fundamentals', () => {
     const digest = buildValueAgentDigest({
-      symbol: '000002.SZ',
-      source: 'tickflow',
+      symbol: 'NYSE:XYZ',
+      source: 'tradingview',
       metrics: {
         period_end: '2024-12-31',
         roe: -5,

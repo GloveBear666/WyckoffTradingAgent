@@ -191,7 +191,7 @@ function ExportControlPanel(props: {
             listboxId="export-stock-search"
           />
         ) : (
-          <TextArea label={t('export.batchSymbols')} value={props.batchText} onChange={props.setBatchText} placeholder="601318; 000001; 510300; AAPL.US; 00700.HK" />
+          <TextArea label={t('export.batchSymbols')} value={props.batchText} onChange={props.setBatchText} placeholder="NASDAQ:AAPL; NASDAQ:NVDA; AMEX:SPY; BINANCE:BTCUSDT; ETH-USD" />
         )}
         <NumberField label={t('export.days')} value={props.days} min={10} max={700} onChange={props.setDays} />
         <NumberField label={t('export.endOffset')} value={props.endOffset} min={0} max={30} onChange={props.setEndOffset} />

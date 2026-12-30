@@ -1,3 +1,4 @@
+import { isCnSymbol, normalizeTradingViewSymbol } from '@wyckoff/shared'
 import { formatTimestampDate } from './format'
 
 export type ExportCell = string | number
@@ -17,27 +18,28 @@ const CRC_TABLE = buildCrcTable()
 
 export function normalizeExportSymbol(raw: string): string {
   const input = raw.trim().toUpperCase()
-  if (/^\d{6}\.(SH|SZ|BJ)$/.test(input)) return input
-  if (/^\d{6}(SH|SZ|BJ)$/.test(input)) return `${input.slice(0, 6)}.${input.slice(6)}`
-  if (/^\d{5}\.HK$/.test(input) || /^[A-Z][A-Z0-9.-]{0,15}\.US$/.test(input)) return input
-  if (!/^\d{6}$/.test(input)) return ''
-  if (input.startsWith('0') || input.startsWith('1') || input.startsWith('2') || input.startsWith('3')) return `${input}.SZ`
-  if (input.startsWith('4') || input.startsWith('8') || input.startsWith('9')) return `${input}.BJ`
-  return `${input}.SH`
+  if (!input || isCnSymbol(input) || /\.(SH|SZ|BJ|HK)$/.test(input)) return ''
+  try {
+    return normalizeTradingViewSymbol(input)
+  } catch {
+    return ''
+  }
 }
 
-/** Resolve a typed/selected search hit into TickFlow export symbol (supports Chinese names via caller-provided stock). */
+/** Resolve a typed/selected search hit into a TradingView export symbol (US stocks & Crypto). */
 export function exportSymbolFromStock(stock: { symbol?: string; analysisCode?: string } | null | undefined): string {
   if (!stock) return ''
   return normalizeExportSymbol(stock.symbol || stock.analysisCode || '')
 }
 
 export function parseExportSymbols(text: string): string[] {
-  const matches = text
+  const tokens = text
     .toUpperCase()
-    .match(/\d{6}(?:\.(?:SH|SZ|BJ)|(?:SH|SZ|BJ))?|\d{5}\.HK|[A-Z][A-Z0-9.-]{0,15}\.US/g) || []
+    .split(/[\s,;，；、\n\r]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
   const seen = new Set<string>()
-  return matches.reduce<string[]>((out, token) => {
+  return tokens.reduce<string[]>((out, token) => {
     const symbol = normalizeExportSymbol(token)
     if (symbol && !seen.has(symbol)) {
       seen.add(symbol)
@@ -62,11 +64,11 @@ export function buildKlineParams(symbol: string, days: number, endOffset: number
   })
 }
 
-export function parseTickFlowToRows(json: Record<string, unknown>): ExportRow[] {
+export function parseTradingViewToRows(json: Record<string, unknown>): ExportRow[] {
   const data = json.data
   if (Array.isArray(data)) return normalizeRowArray(data)
   if (Array.isArray(json.records)) return normalizeRowArray(json.records)
-  const table = findTickFlowTable(data)
+  const table = findColumnarTable(data)
   if (!table) return []
   const timestamps = Array.isArray(table.timestamp) ? table.timestamp : []
   const keys = Object.keys(table).filter((key) => Array.isArray(table[key]) && key !== 'timestamp')
@@ -135,7 +137,7 @@ function normalizeRowArray(rows: unknown[]): ExportRow[] {
     .map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, normalizeCell(key, value)])))
 }
 
-function findTickFlowTable(data: unknown): Record<string, unknown[]> | null {
+function findColumnarTable(data: unknown): Record<string, unknown[]> | null {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null
   const obj = data as Record<string, unknown>
   if (Array.isArray(obj.timestamp)) return obj as Record<string, unknown[]>

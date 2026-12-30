@@ -3050,7 +3050,7 @@ class WyckoffTUI(App):
                 "\n[bold]可用命令[/bold]\n"
                 "  /model   — 切换模型（list/add/rm/default）\n"
                 "  /theme   — 切换终端配色主题（transparent/auto/dracula/nord/monokai...）\n"
-                "  /config  — 数据源配置（tushare_token, tickflow_api_key）\n"
+                "  /config  — 数据源配置（tradingview_session_id, tradingview_session_id_sign）\n"
                 "  /login   — 登录\n"
                 "  /logout  — 退出登录\n"
                 "  /token   — Token 用量\n"
@@ -3126,7 +3126,7 @@ class WyckoffTUI(App):
         else:
             log.write(
                 Text.from_markup(
-                    "[dim]/config 用法: /config | /config set tushare_token | tickflow_api_key | "
+                    "[dim]/config 用法: /config | /config set tradingview_session_id | tradingview_session_id_sign | "
                     "stream_chunk_timeout_seconds | tool_timeout_seconds[/dim]"
                 )
             )

@@ -13,7 +13,7 @@ import { AIDisclaimer } from '@/components/ai-disclaimer'
 import { fetchValueSnapshotWithFetch, isSupportedKlineCode } from '@wyckoff/shared'
 import type { KlineRow, ValueSnapshot } from '@wyckoff/shared'
 import { formatSignedPercent } from '@/lib/format'
-import { fetchKlineViaTickFlow, getUserDataKeys } from '@/lib/kline'
+import { fetchKlineViaTradingView, getUserDataKeys } from '@/lib/kline'
 import { avg } from '@/lib/math'
 import { saveAnalysisHistory } from '@/lib/local-history'
 import { resolveStockQuery } from '@/lib/market-search'
@@ -121,7 +121,7 @@ function useBattleRunner() {
       setModel(configs[0]?.model || 'unknown')
       const [fetched, bench] = await Promise.all([
         fetchBattleStocks(targets, keys),
-        fetchKlineViaTickFlow('AMEX:SPY', keys.tickflow || '').catch(() => [] as KlineRow[]),
+        fetchKlineViaTradingView('AMEX:SPY').catch(() => [] as KlineRow[]),
       ])
       if (abort.signal.aborted) return
       setStocks(fetched)
@@ -304,7 +304,7 @@ function SelectionGrid({ stocks, selected, setSelected }: { stocks: BattleStock[
 
 function BattleCharts({ mode, limit, stocks, benchmark }: { mode: ChartMode; limit: number; stocks: BattleStock[]; benchmark: KlineRow[] }) {
   if (stocks.length === 0) return null
-  const benchSeries: ComparisonSeries | null = benchmark.length > 0 ? { code: '399300', name: '沪深300', data: benchmark } : null
+  const benchSeries: ComparisonSeries | null = benchmark.length > 0 ? { code: 'AMEX:SPY', name: 'S&P 500 (SPY)', data: benchmark } : null
   if (mode === 'overlay') {
     const series = stocks.slice(0, limit).map(toComparisonSeries)
     if (benchSeries) series.push(benchSeries)
@@ -503,7 +503,7 @@ async function resolveToken(token: string): Promise<BattleTarget | null> {
   return { code, name: resolved?.name || code }
 }
 
-async function fetchBattleStocks(targets: BattleTarget[], keys: { tickflow: string | null; tushare: string | null }): Promise<BattleStock[]> {
+async function fetchBattleStocks(targets: BattleTarget[], keys: { tradingviewSessionId?: string | null }): Promise<BattleStock[]> {
   const errors: string[] = []
   const stocks: BattleStock[] = []
   await Promise.all(
@@ -522,9 +522,9 @@ async function fetchBattleStocks(targets: BattleTarget[], keys: { tickflow: stri
   return stocks
 }
 
-async function fetchOneBattleStock(target: BattleTarget, keys: { tickflow: string | null; tushare: string | null }): Promise<BattleStock | null> {
+async function fetchOneBattleStock(target: BattleTarget, keys: { tradingviewSessionId?: string | null }): Promise<BattleStock | null> {
   const [data, valueSnapshot] = await Promise.all([
-    fetchKlineViaTickFlow(target.code, keys.tickflow || ''),
+    fetchKlineViaTradingView(target.code),
     fetchValueSnapshotWithFetch(globalThis.fetch, target.code, keys).catch((): ValueSnapshot => ({ symbol: target.code, source: 'none', metrics: null, reason: 'not-found' })),
   ])
   if (data.length === 0) return null

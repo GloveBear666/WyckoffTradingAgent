@@ -29,8 +29,6 @@ def load_config_env() -> None:
     for key, env_key in [
         ("tradingview_session_id", "TRADINGVIEW_SESSION_ID"),
         ("tradingview_session_id_sign", "TRADINGVIEW_SESSION_ID_SIGN"),
-        ("tushare_token", "TUSHARE_TOKEN"),
-        ("tickflow_api_key", "TICKFLOW_API_KEY"),
     ]:
         value = str(cfg.get(key, "") or "").strip()
         if value:
