@@ -9,11 +9,8 @@ import threading
 import time
 from typing import Any
 
-TICKFLOW_UPGRADE_URL = os.getenv(
-    "TICKFLOW_UPGRADE_URL",
-    "https://tickflow.org/auth/register?ref=5N4NKTCPL4",
-).strip()
-TICKFLOW_LIMIT_HINT = f"触发数据源限制，升级数据源：{TICKFLOW_UPGRADE_URL}"
+TICKFLOW_UPGRADE_URL = os.getenv("TICKFLOW_UPGRADE_URL", "").strip()
+TICKFLOW_LIMIT_HINT = "触发数据源限流，请稍后重试或切换至 TradingView 数据源。"
 
 _EVENT_TTL_SECONDS = max(int(os.getenv("TICKFLOW_LIMIT_NOTICE_TTL_SECONDS", "1800")), 60)
 _EVENTS: list[float] = []

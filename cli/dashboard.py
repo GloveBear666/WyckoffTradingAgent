@@ -43,7 +43,7 @@ def _get_config() -> dict:
         safe = {}
         for k, v in cfg.items():
             sv = str(v or "")
-            if any(s in k.lower() for s in ("key", "token", "secret", "password")):
+            if any(s in k.lower() for s in ("key", "token", "secret", "password", "session", "cookie", "sign")):
                 safe[k] = (sv[:4] + "****" + sv[-4:]) if len(sv) > 8 else ("****" if sv else "")
             else:
                 safe[k] = v

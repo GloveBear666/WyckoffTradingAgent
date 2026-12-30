@@ -1,0 +1,17 @@
+services:
+  wyckoff:
+    build: .
+    container_name: wyckoff-selfhost
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      # Bind localhost by default; put behind Caddy/Nginx with TLS + SELFHOST_AUTH_TOKEN if exposing remotely.
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./data/selfhost:/app/data/selfhost
+    environment:
+      SELFHOST_MODE: "true"
+      SELFHOST_DATA_DIR: "/app/data/selfhost"
+      PORT: "8787"
+      HOST: "0.0.0.0"

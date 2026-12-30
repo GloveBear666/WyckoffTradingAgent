@@ -30,19 +30,71 @@ export {
 } from './deepseek'
 export type { DeepSeekReasoningLevel } from './deepseek'
 export {
+  MUSE_AGENT_MAX_OUTPUT_TOKENS,
+  MUSE_CONTEXT_WINDOW,
+  MUSE_DEFAULT_MODEL,
+  MUSE_MODELS,
+  MUSE_OFFICIAL_BASE_URL,
+  MUSE_OFFICIAL_ORIGIN,
+  MUSE_REASONING_LEVELS,
+  MUSE_REPORT_MAX_OUTPUT_TOKENS,
+  defaultMuseReasoningLevel,
+  isMuseModel,
+  isOfficialMuse,
+  isOfficialMuseBaseUrl,
+  museChatThinkingBody,
+  museResponsesReasoningBody,
+  normalizeMuseReasoningLevel,
+} from './muse'
+export type { MuseReasoningLevel } from './muse'
+export {
+  captureThoughtSignaturesFromChunk,
+  createThoughtSignatureCache,
+  normalizeGeminiStreamWithSignatures,
+  restoreThoughtSignaturesOnRequest,
+} from './gemini-thought-signatures'
+export type { ThoughtSignatureCache } from './gemini-thought-signatures'
+export {
   normalizeGeminiChunk,
   normalizeGeminiSseLine,
   normalizeGeminiStream,
   normalizeGeminiToolCalls,
 } from './gemini-sse-normalize'
 export {
+  TV_SCANNER_AMERICA,
+  TV_SCANNER_CRYPTO,
+  TV_SYMBOL_SEARCH,
+  TV_WS_URL,
+  assertSupportedTvSymbol,
+  detectTradingViewMarket,
+  fetchTradingViewBars,
+  fetchTradingViewFundamentals,
+  fetchTradingViewOverview,
+  fetchTradingViewQuotes,
+  isCnAshareSymbol,
+  normalizeTradingViewSymbol,
+  packTvMessage,
+  resolveTradingViewAuthToken,
+  searchTradingViewSymbols,
+  unpackTvMessages,
+} from './tradingview'
+export type {
+  TradingViewAuthConfig,
+  TradingViewBar,
+  TradingViewMarket,
+  TradingViewQuote,
+  TradingViewSearchItem,
+} from './tradingview'
+export {
   TICKFLOW_PURCHASE,
   detectMarket,
   fetchValueSnapshotWithFetch,
   isCnSymbol,
+  isCryptoSymbol,
   isSupportedKlineCode,
   isSupportedPortfolioCode,
   isTickFlowMarketSymbol,
+  isUsEquitySymbol,
   normalizeCode,
   normalizePortfolioCode,
   normalizeTickFlowSymbol,

@@ -1,5 +1,6 @@
 import { agentRunRoutes } from './routes/agent-runs'
 import { createApiApp } from './app'
+import { marketRoutes } from './routes/market'
 import { portfolioRoutes } from './routes/portfolio'
 import { remoteRoutes } from './routes/remote'
 import { settingsRoutes } from './routes/settings'
@@ -16,6 +17,7 @@ export { RemoteRelay } from './durable/remote-relay'
 
 export const app = createApiApp(missingWorkerRuntimeSecrets)
 app.route('/api/chat', workerChatRoutes)
+app.route('/api/market', marketRoutes)
 app.route('/api/agent-runs', agentRunRoutes)
 app.route('/api/portfolio', portfolioRoutes)
 app.route('/api/settings', settingsRoutes)

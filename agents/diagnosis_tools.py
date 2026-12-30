@@ -27,22 +27,20 @@ def analyze_stock(
     tool_context: ToolContext | None = None,
     buy_dt: str = "",
 ) -> dict:
-    """分析单只 A 股股票：Wyckoff 健康诊断、近期行情或基本面质量查询。
-
-    传入 buy_dt 时，退出信号只看建仓后的价格路径；缺失时结构退出 fail-closed，
-    避免建仓前的暴跌被误判为破位。
-    """
+    """分析美股或加密货币：Wyckoff 健康诊断、近期行情或基本面/市场指标查询（TradingView）。"""
     try:
+        from integrations.data_source_tradingview import assert_supported_symbol
+
+        clean_code = assert_supported_symbol(code)
         mode = (mode or "diagnose").strip().lower()
         if mode not in ("diagnose", "price", "fundamental"):
             return {"error": f"mode 参数无效: '{mode}'，可选值: diagnose, price, fundamental"}
         if mode == "fundamental":
-            return _fundamental_result(code, tool_context)
-        ensure_tushare_token(tool_context)
+            return _fundamental_result(clean_code, tool_context)
         end_date = date.today()
         if mode == "price":
-            return _price_result(code, days, end_date)
-        result = _diagnosis_result(code, cost, end_date, buy_dt)
+            return _price_result(clean_code, days, end_date)
+        result = _diagnosis_result(clean_code, cost, end_date, buy_dt)
         remember_stock_diagnosis(tool_context, result)
         return result
     except Exception as e:
@@ -51,17 +49,24 @@ def analyze_stock(
 
 
 def _fundamental_result(code: str, tool_context: ToolContext | None) -> dict:
+    _ = tool_context
     from core.fundamental_overlay import evaluate_fundamental_overlay
-    from integrations.tickflow_client import TickFlowClient
+    from integrations.data_source_tradingview import fetch_tv_fundamentals
 
-    api_key = get_credential(tool_context, "tickflow_api_key", "TICKFLOW_API_KEY")
-    if not api_key:
-        return {"error": "基本面查询需要 TickFlow API Key，请先配置 TICKFLOW_API_KEY"}
-    records = TickFlowClient(api_key=api_key).get_financial_metrics([code], latest=True)
-    latest = next(iter(records.values()), []) if records else []
-    metrics = latest[0] if latest else None
+    metrics = fetch_tv_fundamentals(code)
+    if not metrics:
+        return {"code": code, "name": code_to_name(code), "data_status": "no_data", "source": "tradingview"}
+    if metrics.get("market") == "crypto":
+        return {"code": code, "data_status": "ok", "source": "tradingview", **metrics}
     overlay = evaluate_fundamental_overlay(metrics, signal_date=date.today())
-    return {"code": code, "name": code_to_name(code), "data_status": "ok" if metrics else "no_data", **overlay}
+    return {
+        "code": code,
+        "name": metrics.get("name") or code_to_name(code),
+        "data_status": "ok",
+        "source": "tradingview",
+        "metrics": metrics,
+        **overlay,
+    }
 
 
 def _price_result(code: str, days: int, end_date: date) -> dict:

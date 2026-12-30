@@ -53,10 +53,27 @@ def fetch_stock_spot_snapshot(
     *,
     force_refresh: bool = False,
 ) -> dict[str, float | None] | None:
-    normalized = normalize_spot_symbol(symbol)
-    if not normalized:
+    _ = force_refresh
+    from integrations.data_source_tradingview import fetch_tv_quotes, normalize_tv_symbol
+
+    try:
+        tv_sym = normalize_tv_symbol(symbol)
+        quote = fetch_tv_quotes([tv_sym]).get(tv_sym)
+        if not quote or not quote.get("close"):
+            return None
+        return {
+            "open": _to_float_or_none(quote.get("open")),
+            "high": _to_float_or_none(quote.get("high")),
+            "low": _to_float_or_none(quote.get("low")),
+            "close": _to_float_or_none(quote.get("close")),
+            "volume": _to_float_or_none(quote.get("volume")),
+            "amount": _to_float_or_none(quote.get("amount")),
+            "pct_chg": _to_float_or_none(quote.get("pct_chg")),
+            "turnover_unit_ok": 1.0,
+        }
+    except Exception as exc:
+        _debug_spot_fail("tradingview_spot", exc)
         return None
-    return load_spot_snapshot_map(force_refresh=force_refresh).get(normalized)
 
 
 def fetch_spot_dataframe():

@@ -56,57 +56,57 @@ CONCEPT_NOISE = frozenset(
 )
 
 
+def _refresh_tv_us_metadata_caches() -> tuple[dict[str, str], dict[str, float], dict[str, float]]:
+    from integrations.data_source_tradingview import fetch_tv_us_metadata
+
+    sector_map, cap_map, float_map = fetch_tv_us_metadata()
+    if sector_map:
+        write_json_cache(SECTOR_CACHE, sector_map, "sector_cache_write")
+    if cap_map:
+        write_json_cache(MARKET_CAP_CACHE, cap_map, "market_cap_cache_write")
+    if float_map:
+        write_json_cache(FLOAT_SHARE_CACHE, float_map, "float_share_cache_write")
+    return sector_map, cap_map, float_map
+
+
 def fetch_sector_map() -> dict[str, str]:
     cached = read_json_cache(SECTOR_CACHE, CACHE_TTL)
     if isinstance(cached, dict):
         return cached
-    pro = _tushare_pro()
-    if pro is None:
-        return stale_json_cache(SECTOR_CACHE, {})
     try:
-        df = pro.stock_basic(fields="ts_code,industry")
+        sector_map, _, _ = _refresh_tv_us_metadata_caches()
+        if sector_map:
+            return sector_map
     except Exception as exc:
-        debug_metadata_fail("tushare_stock_basic", exc)
-        return stale_json_cache(SECTOR_CACHE, {})
-    if df is None or df.empty:
-        return stale_json_cache(SECTOR_CACHE, {})
-    mapping = {
-        _ts_code_to_symbol(str(row["ts_code"])): str(row.get("industry", "")).strip()
-        for _, row in df.iterrows()
-        if _ts_code_to_symbol(str(row["ts_code"])) and str(row.get("industry", "")).strip()
-    }
-    write_json_cache(SECTOR_CACHE, mapping, "sector_cache_write")
-    return mapping
+        debug_metadata_fail("tradingview_sector_map", exc)
+    return stale_json_cache(SECTOR_CACHE, {})
 
 
 def fetch_market_cap_map() -> dict[str, float]:
     cached = read_json_cache(MARKET_CAP_CACHE, CACHE_TTL)
     if isinstance(cached, dict):
         return {k: float(v) for k, v in cached.items()}
-    pro = _tushare_pro()
-    if pro is None:
-        return _stale_float_cache(MARKET_CAP_CACHE)
-    mapping = _recent_daily_basic_map(pro, "total_mv", _WAN_YUAN_TO_YI)
-    if mapping:
-        write_json_cache(MARKET_CAP_CACHE, mapping, "market_cap_cache_write")
-    return mapping
+    try:
+        _, cap_map, _ = _refresh_tv_us_metadata_caches()
+        if cap_map:
+            return cap_map
+    except Exception as exc:
+        debug_metadata_fail("tradingview_market_cap", exc)
+    return _stale_float_cache(MARKET_CAP_CACHE)
 
 
 def fetch_float_share_map() -> dict[str, float]:
-    """全市场流通股本映射（单位：股）。
-
-    行情源的日线不返回换手率，漏斗用 成交量 / 流通股本 自行折算。
-    """
+    """US equities float shares via TradingView Scanner."""
     cached = read_json_cache(FLOAT_SHARE_CACHE, CACHE_TTL)
     if isinstance(cached, dict):
         return {k: float(v) for k, v in cached.items()}
-    pro = _tushare_pro()
-    if pro is None:
-        return _stale_float_cache(FLOAT_SHARE_CACHE)
-    mapping = _recent_daily_basic_map(pro, "float_share", _WAN_SHARES_TO_SHARES)
-    if mapping:
-        write_json_cache(FLOAT_SHARE_CACHE, mapping, "float_share_cache_write")
-    return mapping
+    try:
+        _, _, float_map = _refresh_tv_us_metadata_caches()
+        if float_map:
+            return float_map
+    except Exception as exc:
+        debug_metadata_fail("tradingview_float_share", exc)
+    return _stale_float_cache(FLOAT_SHARE_CACHE)
 
 
 def fetch_concept_map() -> dict[str, list[str]]:

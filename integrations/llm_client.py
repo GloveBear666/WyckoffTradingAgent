@@ -14,7 +14,9 @@ from dataclasses import dataclass
 
 from integrations._llm_types import (
     DEFAULT_GEMINI_MODEL,
+    DEFAULT_MUSE_MODEL,
     GEMINI_MODELS,
+    MUSE_MODELS,
     OPENAI_COMPATIBLE_BASE_URLS,
     PROVIDER_LABELS,
     SUPPORTED_PROVIDERS,
@@ -65,14 +67,16 @@ def get_provider_credentials(provider: str) -> tuple[str, str, str]:
     key_suffix = provider
     env_prefix = key_suffix.upper()
     api_key = os.getenv(f"{env_prefix}_API_KEY", "").strip()
+    if not api_key and provider == "muse":
+        api_key = os.getenv("META_API_KEY", "").strip()
     model = os.getenv(f"{env_prefix}_MODEL", "").strip()
     base_url = os.getenv(f"{env_prefix}_BASE_URL", "").strip()
     if not base_url and provider in OPENAI_COMPATIBLE_BASE_URLS:
         base_url = (OPENAI_COMPATIBLE_BASE_URLS.get(provider, "") or "").strip()
     if not model and provider == "gemini":
         model = DEFAULT_GEMINI_MODEL
-    if not model and provider == "1route":
-        model = "gpt-5.5"
+    if not model and provider == "muse":
+        model = DEFAULT_MUSE_MODEL
     if not model and provider == "deepseek":
         model = "deepseek-v4-flash"
     return (api_key, model or "", base_url)
@@ -310,13 +314,17 @@ def _call_openai_compatible(
         is_official_deepseek_url,
         resolve_official_deepseek_model,
     )
+    from core.muse import MUSE_REPORT_MAX_OUTPUT_TOKENS, is_muse_model, is_official_muse_url, muse_chat_extra_body
 
     resolved_model, legacy_level = resolve_official_deepseek_model(model, base_url)
     official_deepseek = (
         provider == "deepseek" and is_official_deepseek_url(base_url) and is_deepseek_v4_model(resolved_model)
     )
+    official_muse = provider == "muse" and is_official_muse_url(base_url) and is_muse_model(resolved_model)
     minimum = DEEPSEEK_BACKGROUND_MIN_OUTPUT_TOKENS if official_deepseek else 256
-    max_tokens = max(minimum, int(max_output_tokens) if max_output_tokens is not None else 8192)
+    default_tokens = MUSE_REPORT_MAX_OUTPUT_TOKENS if official_muse else 8192
+    max_tokens = max(minimum, int(max_output_tokens) if max_output_tokens is not None else default_tokens)
+    extra_body = muse_chat_extra_body(os.getenv("MUSE_REASONING_EFFORT", ""), model=resolved_model) if official_muse else None
     completion = _openai_compatible_attempt(
         url,
         headers,
@@ -327,10 +335,11 @@ def _call_openai_compatible(
         max_tokens,
         official_deepseek=official_deepseek,
         reasoning_level=legacy_level or "low",
+        extra_body=extra_body,
     )
-    if _completion_is_acceptable(completion, official_deepseek, allow_truncated_text):
+    if _completion_is_acceptable(completion, official_deepseek or official_muse, allow_truncated_text):
         return completion.text
-    retry_budget = _compatible_retry_budget(completion, max_tokens, official_deepseek)
+    retry_budget = _compatible_retry_budget(completion, max_tokens, official_deepseek or official_muse)
     if retry_budget:
         completion = _openai_compatible_attempt(
             url,
@@ -342,8 +351,9 @@ def _call_openai_compatible(
             retry_budget,
             official_deepseek=official_deepseek,
             reasoning_level=legacy_level or "low",
+            extra_body=extra_body,
         )
-        if _completion_is_acceptable(completion, official_deepseek, allow_truncated_text):
+        if _completion_is_acceptable(completion, official_deepseek or official_muse, allow_truncated_text):
             return completion.text
     if completion.text and completion.finish_reason == "length":
         raise RuntimeError("OpenAI 兼容接口输出被截断，未返回完整正文")
@@ -386,6 +396,7 @@ def _openai_compatible_attempt(
     *,
     official_deepseek: bool = False,
     reasoning_level: str = "low",
+    extra_body: dict | None = None,
 ) -> _CompatibleCompletion:
     """发一次请求并保留截断诊断，是否重试由调用场景决定。"""
     import requests
@@ -397,6 +408,7 @@ def _openai_compatible_attempt(
         max_tokens,
         official_deepseek,
         reasoning_level,
+        extra_body=extra_body,
     )
     resp = requests.post(url, headers=headers, json=payload, timeout=timeout)
     if resp.status_code != 200:
@@ -411,6 +423,7 @@ def _openai_compatible_payload(
     max_tokens: int,
     official_deepseek: bool,
     reasoning_level: str,
+    extra_body: dict | None = None,
 ) -> dict:
     payload: dict = {
         "model": model,
@@ -426,6 +439,8 @@ def _openai_compatible_payload(
 
         payload.pop("temperature", None)
         payload.update(deepseek_chat_extra_body(reasoning_level))
+    if extra_body:
+        payload.update(extra_body)
     return payload
 
 
@@ -502,6 +517,8 @@ def _gemini_text(response) -> str:
         if not content:
             continue
         for part in getattr(content, "parts", []) or []:
+            if getattr(part, "thought", False):
+                continue
             part_text = getattr(part, "text", None)
             if part_text:
                 parts.append(part_text)

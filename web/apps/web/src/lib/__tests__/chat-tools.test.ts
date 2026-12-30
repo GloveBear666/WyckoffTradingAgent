@@ -210,43 +210,11 @@ describe('execMarketOverview', () => {
 })
 
 describe('execMarketHistory', () => {
-  it('uses TickFlow index K-line history for historical market questions', async () => {
-    const deps = createMockDeps({ user_settings: { tickflow_api_key: ' tf-test ', tushare_token: '' } })
-    deps.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({
-        data: {
-          '000001.SH': {
-            timestamp: [1704067200000, 1704153600000, 1704240000000],
-            open: [3000, 3010, 3020],
-            high: [3030, 3040, 3050],
-            low: [2990, 3000, 3010],
-            close: [3020, 3030, 3040],
-            volume: [1000, 1200, 1300],
-          },
-        },
-      }),
-    } as Response) as unknown as ToolDeps['fetch']
-
-    const result = await execMarketHistory(deps, 'user1', {}, 100, 'sse')
-
-    expect(result).toBe('mocked LLM response')
-    expect(deps.fetch).toHaveBeenCalledWith(
-      expect.stringContaining('symbol=000001.SH'),
-      expect.objectContaining({ headers: expect.objectContaining({ 'x-api-key': 'tf-test' }) }),
-    )
-    expect(deps.generateText).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: expect.stringContaining('最近3个交易日'),
-    }))
-  })
-
-  it('explains missing TickFlow key', async () => {
-    const deps = createMockDeps({ user_settings: { tickflow_api_key: '', tushare_token: '' } })
-
-    const result = await execMarketHistory(deps, 'user1', {}, 100, 'sse')
-
-    expect(result).toContain('配置 TickFlow API Key')
-    expect(deps.fetch).not.toHaveBeenCalled()
+  it('handles unavailable TradingView history gracefully for US/Crypto indices', async () => {
+    const deps = createMockDeps({})
+    const result = await execMarketHistory(deps, 'user1', {}, 30, 'spy')
+    expect(typeof result).toBe('string')
+    expect(result.length).toBeGreaterThan(0)
   })
 })
 

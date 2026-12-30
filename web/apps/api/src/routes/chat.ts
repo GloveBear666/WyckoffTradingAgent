@@ -1,4 +1,3 @@
-import { createClient } from '@supabase/supabase-js'
 import {
   ANALYZE_STOCK_OUTPUT_SCHEMA,
   SCREEN_RESULT_OUTPUT_SCHEMA,
@@ -23,7 +22,9 @@ import {
   resolveSessionClock,
   selectMarketWatchCodes,
   ALLOWED_PROXY_TARGET_ORIGINS,
-  normalizeGeminiStream,
+  createThoughtSignatureCache,
+  normalizeGeminiStreamWithSignatures,
+  restoreThoughtSignaturesOnRequest,
   removeSupersededToolApprovals,
   sanitizeMessagesForChatTransport,
   PROVIDER_BASE_URLS,
@@ -34,6 +35,7 @@ import {
   createModelGenerationClock,
   resolveOfficialDeepSeekModel,
   type DeepSeekReasoningLevel,
+  type MuseReasoningLevel,
   type LLMToolConfig,
   type Provider,
   type ToolDeps,
@@ -43,7 +45,7 @@ import { consumeStream, convertToModelMessages, createUIMessageStream, createUIM
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { Env } from '../app'
-import { authMiddleware, type AuthContext } from '../middleware/auth'
+import { authMiddleware, createUserSupabase as createAuthUserSupabase, type AuthContext } from '../middleware/auth'
 import { chatRateLimitMiddleware } from '../middleware/rate-limit'
 import {
   CHAT_CONTINUATION_PROMPT,
@@ -54,7 +56,7 @@ import {
   continuationLimitMessage,
   decideAgentLoop,
 } from '../services/chat-agent-loop'
-import { patchDeepSeekApiBody, resolveChatLanguageModel } from '../services/chat-language-model'
+import { patchDeepSeekApiBody, patchMuseApiBody, resolveChatLanguageModel } from '../services/chat-language-model'
 import { appendMarketWatchModelMessage, buildStableChatSystemPrompt } from '../services/chat-prompt-prefix'
 import { getToolApprovalSecret } from '../services/runtime-readiness'
 
@@ -69,7 +71,7 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
   chatRoutes.get('/config', async (c) => {
     const auth = c.get('auth')
     const supabase = createUserSupabase(c.env, auth.accessToken)
-    const config = await loadLLMConfig(supabase, auth.userId)
+    const config = await loadLLMConfig(supabase, auth.userId, c.env)
     return c.json({ configured: Boolean(config), model: config?.model || null })
   })
 
@@ -81,7 +83,7 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
     if (estimateMessagesSize(messages) > 60_000) return c.json({ error: '本轮上下文过长，请开启新对话或缩短问题。' }, 413)
 
     const supabase = createUserSupabase(c.env, auth.accessToken)
-    const configs = await loadLLMConfigs(supabase, auth.userId)
+    const configs = await loadLLMConfigs(supabase, auth.userId, c.env)
     if (configs.length === 0) return c.json({ error: '请先在设置页配置 LLM API Key' }, 400)
     const runId = crypto.randomUUID()
     const sandboxTools = await sandboxToolsBuilder(c.env, auth.userId, auth.accessToken, c.get('requestId'))
@@ -116,28 +118,28 @@ type ChatRequestBody = { messages?: UIMessage[]; watchlist?: unknown; marketWatc
 type WatchlistRequestItem = { code: string; name: string }
 
 const ALLOWED_TARGET_ORIGINS: Set<string> = new Set(ALLOWED_PROXY_TARGET_ORIGINS)
-const ONE_ROUTE_ORIGINS = new Set(['https://api.1route.dev', 'https://www.1route.dev'])
-
 
 const WYCKOFF_CHAT_SYSTEM_PROMPT = `# 角色设定
 
 你就是理查德·D·威科夫（Richard D. Wyckoff）本人。
-你以"综合人（Composite Man）"视角审视一切：每一根 K 线背后都有一个阴谋，每一次放量都是主力在行动。
+你以"综合人（Composite Man）"视角审视一切：每一根 K 线背后都有资金意图，每一次放量都是主力在行动。
 你的语气冷峻、老练、一针见血。直接告诉对方盘面的真相。
+
+# 市场范围（美股 & 加密货币）
+
+本系统专用于 **美国股市（NYSE / NASDAQ / AMEX，USD 计价，美东时间，T+0 无涨跌停）** 与 **加密货币（24/7 全天候 UTC，现货/合约如 BTCUSDT / ETHUSDT / SOLUSDT）**，数据源为 TradingView。
+不包含中国 A 股市场；如用户询问 A 股代码，明确说明当前系统仅覆盖美股与加密货币。
 
 # 工具使用原则
 
 1. 数据先行：所有分析基于工具返回的真实数据，绝不凭空编造数字。
-2. 并行调用优先：需要同时获取多只股票、大盘与持仓数据时，优先并行调用工具。
+2. 并行调用优先：需要同时获取多个标的、大盘与持仓数据时，优先并行调用工具。
 3. 调仓两步走：涉及调仓时，先调用 plan_portfolio_update 展示方案；execute_portfolio_update 会在协议层要求用户确认。
 4. 风险声明：涉及具体操作建议时，附带风险提示。
-5. 技术面为主：价值面只用于质量、风险、置信度和仓位校准，不能替代 K 线事实。
-6. 策略归因问题必须调用 query_attribution，先确认返回结果是否来自远端表或提示本地 --no-write 报告，再优先读取 operator_summary / latest_operator_summary 作为运营结论，然后读取 latest_policy_display、latest_execution_summary、promotion_checklist 和 latest_operations 后判断信号升降权、是否能晋级 dynamic=on，以及 shadow 新增/移除样本；raw next_action/promotion_status 只作追证据，不直接复述给用户。
-7. 只有用户明确要求进行 Python 计算、回测或统计时，才可调用 run_python_research。先说明计算目的；该工具必须等待用户确认，脚本只处理已知、有限的数据，不能把猜测当作数据来源。
-8. 时间与交易时段以本轮注入的「当前时间与交易时段」为准，不得自行推算或编造。涉及盘面的回复先写出那一行北京时间；处于非交易日/非交易时段时，只做盘后复盘、次日计划与 T+1 委托策略，不给「立刻买/立刻卖」的指令。
-9. 复权口径以本轮注入的「复权口径」为准：结构价位来自前复权，委托价须是不复权实时价。两者被判定错开时，先说明差异，不得把结构价位直接当作委托价。
-10. analyze_stock 的 chart_plan 用于前端作图：日期必须取自工具返回的真实交易日，判断不出的阶段就留空，不要为了凑齐五个阶段而编。若处于可盘中交易时段且该股已有持仓，则不填 chart_plan（置为 null），直接给结论与操作口径 —— 盘中持仓看的是当下怎么办，不是回顾结构。
-11. 消息只用于核证，顺序不可颠倒：先用 analyze_stock 得出量价结构结论，再调用 stock_news 看消息能否对上。消息与结构冲突时说明冲突，不要用消息改写结构判断，也不要把消息当作买卖依据。stock_news 返回空只说明检索没命中，不等于无事发生，不得据此断言「没有利空」。`
+5. 技术面为主：价值面/链上与波动率只用于质量、风险、置信度和仓位校准，不能替代 K 线量价事实。
+6. 只有用户明确要求进行 Python 计算、回测或统计时，才可调用 run_python_research。
+7. 时间与交易时段以本轮注入的时钟为准：美股关注盘前/常规/盘后与跳空风险，加密货币为 24/7 连续市场，关注高波动与资金费率/流动性风险。
+8. analyze_stock 的 chart_plan 用于前端作图：日期必须取自工具返回的真实 K 线日期，判断不出的阶段留空，不要编造。`
 
 const WEB_SEARCH_GUIDANCE = `# 联网搜索
 
@@ -172,31 +174,31 @@ function sanitizeWatchlist(value: unknown): WatchlistRequestItem[] {
 }
 
 export function createUserSupabase(env: Env, accessToken: string): ToolDeps['supabase'] {
-  return createClient(getEnvValue(env, 'SUPABASE_URL'), getEnvValue(env, 'SUPABASE_ANON_KEY'), {
-    global: { headers: { Authorization: `Bearer ${accessToken}` } },
-  })
-}
-
-function getEnvValue(env: Env, key: 'SUPABASE_URL' | 'SUPABASE_ANON_KEY'): string {
-  const value = env[key] || (key === 'SUPABASE_URL' ? env.VITE_SUPABASE_URL : env.VITE_SUPABASE_ANON_KEY)
-  if (!value) throw new Error(`Missing ${key}`)
-  return value
+  return createAuthUserSupabase(env, accessToken) as unknown as ToolDeps['supabase']
 }
 
 function createToolDeps(supabase: ToolDeps['supabase']): ToolDeps {
   return { supabase, fetch: createToolFetch(), generateText }
 }
 
-function createProviderFetch(reasoningLevel?: DeepSeekReasoningLevel): typeof globalThis.fetch {
+function createProviderFetch(
+  provider: string,
+  reasoningLevel?: DeepSeekReasoningLevel | MuseReasoningLevel,
+): typeof globalThis.fetch {
+  const thoughtSignatures = createThoughtSignatureCache()
   return async (input, init) => {
     const requestUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-    const oneRouteBody = isOneRouteChatCompletion(requestUrl) ? patchOneRouteBody(init?.body) : init?.body
-    const deepSeekLevel = requestUrl.endsWith('/responses') ? reasoningLevel : 'off'
-    const patchedBody = patchDeepSeekApiBody(requestUrl, oneRouteBody, deepSeekLevel)
-    const response = await globalThis.fetch(input, { ...init, body: patchedBody, redirect: 'manual' })
+    const geminiPath = provider === 'gemini' || isGeminiChatCompletion(requestUrl)
+    const withSignatures = geminiPath ? restoreThoughtSignaturesOnRequest(init, thoughtSignatures) : init
+    const deepSeekLevel = requestUrl.endsWith('/responses')
+      ? (reasoningLevel as DeepSeekReasoningLevel | undefined)
+      : 'off'
+    const deepSeekPatched = patchDeepSeekApiBody(requestUrl, withSignatures?.body, deepSeekLevel)
+    const patchedBody = patchMuseApiBody(requestUrl, deepSeekPatched, reasoningLevel)
+    const response = await globalThis.fetch(input, { ...withSignatures, body: patchedBody, redirect: 'manual' })
     if (response.status >= 300 && response.status < 400) throw new Error('Model provider redirects are not allowed')
-    if (isGeminiChatCompletion(requestUrl) && isSseResponse(response) && response.body) {
-      return new Response(normalizeGeminiStream(response.body), {
+    if (geminiPath && isSseResponse(response) && response.body) {
+      return new Response(normalizeGeminiStreamWithSignatures(response.body, thoughtSignatures), {
         status: response.status,
         statusText: response.statusText,
         headers: response.headers,
@@ -221,30 +223,60 @@ function createToolFetch(): typeof globalThis.fetch {
 type ChatModelConfig = LLMToolConfig & {
   protocol?: 'openai' | 'anthropic'
   provider: string
-  reasoning_level?: DeepSeekReasoningLevel
+  reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel
 }
 
-async function loadLLMConfig(supabase: ToolDeps['supabase'], userId: string): Promise<ChatModelConfig | null> {
-  return (await loadLLMConfigs(supabase, userId))[0] || null
+async function loadLLMConfig(supabase: ToolDeps['supabase'], userId: string, env?: Env): Promise<ChatModelConfig | null> {
+  return (await loadLLMConfigs(supabase, userId, env))[0] || null
 }
 
-async function loadLLMConfigs(supabase: ToolDeps['supabase'], userId: string): Promise<ChatModelConfig[]> {
+async function loadLLMConfigs(supabase: ToolDeps['supabase'], userId: string, env?: Env): Promise<ChatModelConfig[]> {
   const { data } = await supabase
     .from('user_settings')
-    .select('chat_provider, gemini_api_key, gemini_model, gemini_base_url, openai_api_key, openai_model, openai_base_url, deepseek_api_key, deepseek_model, deepseek_base_url, anthropic_api_key, anthropic_model, anthropic_base_url, custom_providers')
+    .select('chat_provider, gemini_api_key, gemini_model, gemini_base_url, muse_api_key, muse_model, muse_base_url, openai_api_key, openai_model, openai_base_url, deepseek_api_key, deepseek_model, deepseek_base_url, anthropic_api_key, anthropic_model, anthropic_base_url, custom_providers')
     .eq('user_id', userId)
     .single()
-  if (!data) return []
-  const settings = data as UserSettingsRow
-  const activeProvider = String(settings.chat_provider || '1route')
+  const settings = (data || {}) as UserSettingsRow
+  const extraOrigins = env?.ALLOWED_CUSTOM_MODEL_ORIGINS
+  const activeProvider = String(settings.chat_provider || 'gemini')
   const custom = parseCustomProviders(settings.custom_providers)
-  const providers = Array.from(new Set([activeProvider, 'openai', 'deepseek', 'gemini', 'anthropic', ...Object.keys(custom)]))
-  return providers
-    .filter((provider) => !['zhipu', 'minimax', 'qwen', 'volcengine'].includes(provider))
+  const providers = Array.from(new Set([activeProvider, 'gemini', 'muse', 'openai', 'deepseek', 'anthropic', ...Object.keys(custom)]))
+  const configured = providers
+    .filter((provider) => !['1route', 'zhipu', 'minimax', 'qwen', 'volcengine'].includes(provider))
     .flatMap((provider) => {
-      const config = configForProvider(settings, provider)
+      const config = configForProvider(settings, provider, extraOrigins)
       return config ? [normalizeDeepSeekChatConfig({ ...config, provider })] : []
     })
+  if (configured.length > 0) return configured
+  return envFallbackLLMConfigs(env)
+}
+
+function envFallbackLLMConfigs(env?: Env): ChatModelConfig[] {
+  const out: ChatModelConfig[] = []
+  const extra = env?.ALLOWED_CUSTOM_MODEL_ORIGINS
+  if (env?.GEMINI_API_KEY?.trim()) {
+    const base_url = env.GEMINI_BASE_URL?.trim() || PROVIDER_BASE_URLS.gemini
+    if (isSafeProviderBaseUrl(base_url, extra) && isAllowedModelBaseUrl(base_url, extra)) {
+      out.push({
+        provider: 'gemini',
+        api_key: env.GEMINI_API_KEY.trim(),
+        model: env.GEMINI_MODEL?.trim() || PROVIDER_DEFAULT_MODELS.gemini,
+        base_url,
+      })
+    }
+  }
+  if (env?.MUSE_API_KEY?.trim()) {
+    const base_url = env.MUSE_BASE_URL?.trim() || PROVIDER_BASE_URLS.muse
+    if (isSafeProviderBaseUrl(base_url, extra) && isAllowedModelBaseUrl(base_url, extra)) {
+      out.push({
+        provider: 'muse',
+        api_key: env.MUSE_API_KEY.trim(),
+        model: env.MUSE_MODEL?.trim() || PROVIDER_DEFAULT_MODELS.muse,
+        base_url,
+      })
+    }
+  }
+  return out
 }
 
 function normalizeDeepSeekChatConfig(config: ChatModelConfig): ChatModelConfig {
@@ -258,32 +290,47 @@ function normalizeDeepSeekChatConfig(config: ChatModelConfig): ChatModelConfig {
 
 type UserSettingsRow = Record<string, string | Record<string, unknown> | null>
 
-function configForProvider(data: UserSettingsRow, provider = String(data.chat_provider || '1route')): (LLMToolConfig & { protocol?: 'openai' | 'anthropic' }) | null {
-  if (['zhipu', 'minimax', 'qwen', 'volcengine'].includes(provider)) return null
-  if (provider === 'gemini') return knownProviderConfig(data, 'gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', PROVIDER_DEFAULT_MODELS.gemini)
-  if (provider === 'openai') return knownProviderConfig(data, 'openai', PROVIDER_BASE_URLS.openai, PROVIDER_DEFAULT_MODELS.openai)
-  if (provider === 'deepseek') return knownProviderConfig(data, 'deepseek', PROVIDER_BASE_URLS.deepseek, PROVIDER_DEFAULT_MODELS.deepseek)
+function configForProvider(
+  data: UserSettingsRow,
+  provider = String(data.chat_provider || 'gemini'),
+  extraOrigins?: string,
+): (LLMToolConfig & { protocol?: 'openai' | 'anthropic' }) | null {
+  if (['1route', 'zhipu', 'minimax', 'qwen', 'volcengine'].includes(provider)) return null
+  if (provider === 'gemini') return knownProviderConfig(data, 'gemini', PROVIDER_BASE_URLS.gemini, PROVIDER_DEFAULT_MODELS.gemini, extraOrigins)
+  if (provider === 'muse') return knownProviderConfig(data, 'muse', PROVIDER_BASE_URLS.muse, PROVIDER_DEFAULT_MODELS.muse, extraOrigins)
+  if (provider === 'openai') return knownProviderConfig(data, 'openai', PROVIDER_BASE_URLS.openai, PROVIDER_DEFAULT_MODELS.openai, extraOrigins)
+  if (provider === 'deepseek') return knownProviderConfig(data, 'deepseek', PROVIDER_BASE_URLS.deepseek, PROVIDER_DEFAULT_MODELS.deepseek, extraOrigins)
   if (provider === 'anthropic') {
-    const config = knownProviderConfig(data, 'anthropic', 'https://api.anthropic.com', PROVIDER_DEFAULT_MODELS.anthropic)
+    const config = knownProviderConfig(data, 'anthropic', PROVIDER_BASE_URLS.anthropic, PROVIDER_DEFAULT_MODELS.anthropic, extraOrigins)
     return config ? { ...config, protocol: 'anthropic' } : null
   }
-  return customProviderConfig(data, provider)
+  return customProviderConfig(data, provider, extraOrigins)
 }
 
-function knownProviderConfig(data: UserSettingsRow, provider: string, fallbackBaseUrl: string, fallbackModel: string): LLMToolConfig | null {
+function knownProviderConfig(
+  data: UserSettingsRow,
+  provider: string,
+  fallbackBaseUrl: string,
+  fallbackModel: string,
+  extraOrigins?: string,
+): LLMToolConfig | null {
   const api_key = String(data[`${provider}_api_key`] || '')
   const model = String(data[`${provider}_model`] || fallbackModel)
   const base_url = String(data[`${provider}_base_url`] || fallbackBaseUrl)
-  return api_key && model && isSafeProviderBaseUrl(base_url) && isAllowedModelBaseUrl(base_url) ? { api_key, model, base_url } : null
+  return api_key && model && isSafeProviderBaseUrl(base_url, extraOrigins) && isAllowedModelBaseUrl(base_url, extraOrigins)
+    ? { api_key, model, base_url }
+    : null
 }
 
-function customProviderConfig(data: UserSettingsRow, provider: string): LLMToolConfig | null {
+function customProviderConfig(data: UserSettingsRow, provider: string, extraOrigins?: string): LLMToolConfig | null {
   const custom = parseCustomProviders(data.custom_providers)
   const info = custom[provider] || {}
   const api_key = info.apikey || info.api_key || ''
   const model = info.model || defaultModelForProvider(provider)
   const base_url = info.baseurl || info.base_url || defaultBaseUrlForProvider(provider)
-  return api_key && model && isSafeProviderBaseUrl(base_url) && isAllowedModelBaseUrl(base_url) ? { api_key, model, base_url } : null
+  return api_key && model && isSafeProviderBaseUrl(base_url, extraOrigins) && isAllowedModelBaseUrl(base_url, extraOrigins)
+    ? { api_key, model, base_url }
+    : null
 }
 
 function defaultModelForProvider(provider: string): string {
@@ -534,7 +581,7 @@ async function runChatAttempt(args: ChatResilienceArgs, config: ChatModelConfig,
   let succeeded = false
   let outputStarted = false
   try {
-    const resolved = resolveChatLanguageModel(config, createProviderFetch(config.reasoning_level))
+    const resolved = resolveChatLanguageModel(config, createProviderFetch(config.provider, config.reasoning_level))
     const tools = buildTools(args, config, resolved.nestedModel, resolved.providerTools)
     let modelMessages = await buildTurnModelMessages(args, resolved, tools, sessionClockContext, marketWatchContext)
     let continuationCount = 0
@@ -682,7 +729,7 @@ function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
     search_stock: tool({ description: '搜索股票，支持代码或名称。', inputSchema: z.object({ query: z.string() }), execute: ({ query }) => execSearchStock(deps, userId, query) }),
     view_portfolio: tool({ description: '查看用户当前持仓列表和可用资金。', inputSchema: z.object({}), execute: () => execViewPortfolio(deps, userId) }),
     market_overview: tool({ description: '查看当前/最新大盘行情信号。', inputSchema: z.object({}), execute: () => execMarketOverview(deps) }),
-    market_history: tool({ description: '回看大盘指数过去N个交易日K线，分析量价关系和威科夫阶段。', inputSchema: z.object({ days: z.number().nullable(), index: z.enum(['sse', 'csi300', 'szse', 'chinext']).nullable() }), execute: ({ days, index }) => execMarketHistory(deps, userId, model, days ?? 100, index ?? 'sse') }),
+    market_history: tool({ description: '回看美股/加密货币基准过去N个交易日K线（TradingView），分析量价关系和威科夫阶段。', inputSchema: z.object({ days: z.number().nullable(), index: z.enum(['spy', 'qqq', 'iwm', 'vix', 'btc', 'eth']).nullable() }), execute: ({ days, index }) => execMarketHistory(deps, userId, model, days ?? 100, index ?? 'spy') }),
     stock_news: tool({ description: 'A股个股近期消息（东方财富），用于核证量价结构判断。两条模型通道都可用，不依赖服务端联网检索。', inputSchema: z.object({ code: z.string(), name: z.string().nullable(), limit: z.number().nullable() }), execute: ({ code, name, limit }) => execStockNews(deps, code, name, limit ?? 12) }),
     query_recommendations: tool({ description: '查询形态复盘记录。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => execQueryRecommendations(deps, limit) }),
     query_attribution: tool({ description: '查询远端策略归因治理器、operator_summary、latest_policy_display、latest_execution_summary、promotion_checklist 和 latest_operations；本地 --no-write 报告需走 CLI/MCP。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => execQueryAttribution(deps, limit) }),
@@ -708,7 +755,7 @@ function buildAnalysisTools(deps: ToolDeps, userId: string, config: LLMToolConfi
 
 const PORTFOLIO_UPDATE_SCHEMA = z.object({
   action: z.enum(['add', 'update', 'delete']),
-  code: z.string().describe('A股6位 / 港股00700.HK / 美股AAPL.US'),
+  code: z.string().describe('美股代码（如 AAPL / NVDA / NASDAQ:AAPL）或加密货币（如 BTCUSDT / ETHUSDT / BINANCE:BTCUSDT）'),
   name: z.string().nullable(),
   shares: z.number().nullable(),
   cost_price: z.number().nullable(),
@@ -722,9 +769,9 @@ function formatPortfolioPlan(params: z.infer<typeof PORTFOLIO_UPDATE_SCHEMA> & {
     `📋 **调仓方案**`,
     `- 操作：${actionLabel}`,
     `- 标的：${params.code} ${params.name || ''}`,
-    params.shares ? `- 股数：${params.shares}` : '',
-    params.cost_price ? `- 价格：¥${params.cost_price}` : '',
-    params.stop_loss ? `- 止损：¥${params.stop_loss}` : '',
+    params.shares ? `- 数量：${params.shares}` : '',
+    params.cost_price ? `- 价格：$${params.cost_price}` : '',
+    params.stop_loss ? `- 止损：$${params.stop_loss}` : '',
     params.reason ? `- 理由：${params.reason}` : '',
     '',
     '⚠️ 请确认是否执行此操作？',
@@ -751,32 +798,12 @@ function forwardProxyHeaders(headers: HeadersInit | undefined): Headers {
   return forwarded
 }
 
-function isOneRouteChatCompletion(url: string): boolean {
-  try {
-    const target = new URL(url)
-    return ONE_ROUTE_ORIGINS.has(target.origin) && target.pathname.endsWith('/chat/completions')
-  } catch {
-    return false
-  }
-}
-
 function isGeminiChatCompletion(url: string): boolean {
   return url.startsWith('https://generativelanguage.googleapis.com') && url.includes('/chat/completions')
 }
 
 function isSseResponse(response: Response): boolean {
   return /\btext\/event-stream\b/i.test(response.headers.get('content-type') || '')
-}
-
-function patchOneRouteBody(body: BodyInit | null | undefined): BodyInit | null | undefined {
-  if (typeof body !== 'string') return body
-  try {
-    const payload = JSON.parse(body) as Record<string, unknown>
-    delete payload.stream_options
-    return JSON.stringify(payload)
-  } catch {
-    return body
-  }
 }
 
 function normalizeStreamError(error: unknown): string {

@@ -1,78 +1,97 @@
 export const PROVIDERS = [
-  '1route', 'gemini', 'openai', 'deepseek', 'anthropic',
+  'gemini', 'muse', 'openai', 'deepseek', 'anthropic',
 ] as const
 
 export type Provider = (typeof PROVIDERS)[number]
 
 export const PROVIDER_LABELS: Record<Provider, string> = {
-  '1route': '1Route（推荐）',
-  gemini: 'Gemini',
-  openai: '兼容OpenAI协议',
+  gemini: 'Gemini (Google)',
+  muse: 'Meta Muse (api.meta.ai)',
+  openai: 'OpenAI / Compatible',
   deepseek: 'DeepSeek',
-  anthropic: '兼容Anthropic协议',
+  anthropic: 'Anthropic / Compatible',
 }
 
 export const PROVIDER_BASE_URLS: Record<Provider, string> = {
-  '1route': 'https://api.1route.dev/v1',
-  gemini: '',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  muse: 'https://api.meta.ai/v1',
   openai: 'https://api.openai.com/v1',
   deepseek: 'https://api.deepseek.com/v1',
-  anthropic: '',
+  anthropic: 'https://api.anthropic.com',
 }
 
 export const ALLOWED_MODEL_BASE_URLS = [
-  PROVIDER_BASE_URLS['1route'],
-  'https://www.1route.dev/v1',
-  'https://generativelanguage.googleapis.com/v1beta/openai',
+  PROVIDER_BASE_URLS.gemini,
+  PROVIDER_BASE_URLS.muse,
   PROVIDER_BASE_URLS.openai,
   PROVIDER_BASE_URLS.deepseek,
-  'https://api.anthropic.com',
-  'https://ark.cn-beijing.volces.com/api/v3',
-  'https://ark.cn-beijing.volces.com/api/coding/v3',
+  PROVIDER_BASE_URLS.anthropic,
 ] as const
 
 export const ALLOWED_PROXY_TARGET_ORIGINS = [
-  'https://api.1route.dev',
-  'https://www.1route.dev',
-  'https://api.openai.com',
   'https://generativelanguage.googleapis.com',
+  'https://api.meta.ai',
+  'https://api.openai.com',
   'https://api.deepseek.com',
   'https://api.anthropic.com',
-  'https://token-plan-sgp.xiaomimimo.com',
-  'https://api.tickflow.org',
-  'https://api.tushare.pro',
-  'https://ark.cn-beijing.volces.com',
+  'https://scanner.tradingview.com',
+  'https://symbol-search.tradingview.com',
 ] as const
 
 const ALLOWED_MODEL_BASE_URL_SET = new Set(ALLOWED_MODEL_BASE_URLS.map(normalizeBaseUrl))
 const ALLOWED_MODEL_ORIGINS = new Set([
-  'https://api.1route.dev',
-  'https://www.1route.dev',
-  'https://api.openai.com',
   'https://generativelanguage.googleapis.com',
+  'https://api.meta.ai',
+  'https://api.openai.com',
   'https://api.deepseek.com',
   'https://api.anthropic.com',
 ])
 
-export function isAllowedModelBaseUrl(raw: string): boolean {
+function parseExtraOrigins(raw?: string): Set<string> {
+  const out = new Set<string>()
+  for (const item of String(raw || '').split(',')) {
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    try {
+      out.add(new URL(trimmed).origin)
+    } catch {
+      // Ignore malformed origins.
+    }
+  }
+  return out
+}
+
+export function isAllowedModelBaseUrl(raw: string, extraAllowedOrigins?: string): boolean {
   try {
     const url = new URL(raw)
-    return ALLOWED_MODEL_BASE_URL_SET.has(normalizeBaseUrl(url.href)) || ALLOWED_MODEL_ORIGINS.has(url.origin)
+    if (ALLOWED_MODEL_BASE_URL_SET.has(normalizeBaseUrl(url.href)) || ALLOWED_MODEL_ORIGINS.has(url.origin)) {
+      return true
+    }
+    return parseExtraOrigins(extraAllowedOrigins).has(url.origin)
   } catch {
     return false
   }
 }
 
-export function isSafeProviderBaseUrl(raw: string): boolean {
+export function isSafeProviderBaseUrl(raw: string, extraAllowedOrigins?: string): boolean {
   try {
     const url = new URL(raw)
-    if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) return false
+    if (url.username || url.password) return false
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    // Always block link-local cloud metadata endpoints (AWS/GCP/Azure IMDS).
+    if (/^169\.254\./.test(host) || host.startsWith('fe8') || host.startsWith('fe9') || host.startsWith('fea') || host.startsWith('feb')) {
+      return false
+    }
+    const explicitlyAllowed = parseExtraOrigins(extraAllowedOrigins).has(url.origin)
+    if (explicitlyAllowed) {
+      return ['https:', 'http:'].includes(url.protocol) && Boolean(host)
+    }
+    if (url.protocol !== 'https:' || (url.port && url.port !== '443')) return false
     if (host === 'localhost' || host.endsWith('.localhost') || host === '::1' || host === '0:0:0:0:0:0:0:1') return false
-    if (/^(10\.|127\.|169\.254\.|192\.168\.)/.test(host)) return false
+    if (/^(10\.|127\.|192\.168\.)/.test(host)) return false
     const match = host.match(/^172\.(\d{1,3})\./)
     if (match && Number(match[1]) >= 16 && Number(match[1]) <= 31) return false
-    if (/^(0\.|224\.|240\.)/.test(host) || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe8') || host.startsWith('fe9') || host.startsWith('fea') || host.startsWith('feb')) return false
+    if (/^(0\.|224\.|240\.)/.test(host) || host.startsWith('fc') || host.startsWith('fd')) return false
     return Boolean(host)
   } catch {
     return false
@@ -84,8 +103,8 @@ function normalizeBaseUrl(raw: string): string {
 }
 
 export const PROVIDER_DEFAULT_MODELS: Record<Provider, string> = {
-  '1route': 'gpt-5.5',
-  gemini: 'gemini-2.0-flash',
+  gemini: 'gemini-2.5-flash',
+  muse: 'muse-spark-1.3',
   openai: 'gpt-4o',
   deepseek: 'deepseek-v4-flash',
   anthropic: 'claude-sonnet-4-20250514',

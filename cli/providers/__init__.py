@@ -31,3 +31,10 @@ try:
     PROVIDERS["deepseek"] = DeepSeekProvider
 except ImportError:
     pass
+
+try:
+    from cli.providers.muse import MuseProvider
+
+    PROVIDERS["muse"] = MuseProvider
+except ImportError:
+    pass

@@ -4,44 +4,48 @@ import {
   buildFibChartView,
   barsForPreset,
   computeFibDrawing,
-  eastmoneySecId,
   lookbackStart,
   fetchPublicDailyBars,
   formatFibPrice,
-  parseEastmoneyKlines,
-  publicDailyBarsUrl,
   resolveFibTarget,
   tradingViewSymbol,
   type FibBar,
 } from '../fib-drawing'
 
-const cn = (code: string, name: string): StockSearchResult => ({
+const us = (code: string, name: string): StockSearchResult => ({
   analysisCode: code,
   symbol: code,
   code,
   name,
-  market: 'cn',
+  market: 'us',
   assetType: 'stock',
   aliases: [],
 })
 
+const crypto = (code: string, name: string): StockSearchResult => ({
+  analysisCode: code,
+  symbol: code,
+  code,
+  name,
+  market: 'crypto',
+  assetType: 'crypto',
+  aliases: [],
+})
+
 describe('tradingViewSymbol', () => {
-  it('maps Shanghai and Shenzhen codes the way the public widget lists them', () => {
-    expect(tradingViewSymbol('600519')).toBe('SSE:600519')
-    expect(tradingViewSymbol('688981')).toBe('SSE:688981')
-    expect(tradingViewSymbol('510300')).toBe('SSE:510300')
-    expect(tradingViewSymbol('600519.SH')).toBe('SSE:600519')
-    expect(tradingViewSymbol('000001')).toBe('SZSE:000001')
-    expect(tradingViewSymbol('300750')).toBe('SZSE:300750')
-    expect(tradingViewSymbol('159915')).toBe('SZSE:159915')
+  it('maps US stocks and Crypto tickers to TradingView format', () => {
+    expect(tradingViewSymbol('AAPL')).toBe('NASDAQ:AAPL')
+    expect(tradingViewSymbol('NVDA.US')).toBe('NASDAQ:NVDA')
+    expect(tradingViewSymbol('AMEX:SPY')).toBe('AMEX:SPY')
+    expect(tradingViewSymbol('BTC')).toBe('BINANCE:BTCUSDT')
+    expect(tradingViewSymbol('ETH-USD')).toBe('BINANCE:ETHUSDT')
   })
 
-  it('rejects markets the public widget does not chart', () => {
+  it('rejects China A-share and HK markets', () => {
+    expect(tradingViewSymbol('600519')).toBeNull()
+    expect(tradingViewSymbol('000001.SZ')).toBeNull()
     expect(tradingViewSymbol('832735')).toBeNull()
-    expect(tradingViewSymbol('AAPL')).toBeNull()
     expect(tradingViewSymbol('00700.HK')).toBeNull()
-    expect(eastmoneySecId('600519')).toBe('1.600519')
-    expect(eastmoneySecId('000001')).toBe('0.000001')
   })
 })
 
@@ -110,63 +114,48 @@ describe('fib lookback presets', () => {
   })
 })
 
-describe('eastmoney kline', () => {
-  it('parses date, close, high, low from the kline string', () => {
-    const bars = parseEastmoneyKlines({
-      data: { klines: ['2026-09-23,1255.03,1266.05,1271.50,1252.02,11615'] },
-    })
-    expect(bars).toEqual([{ date: '2026-09-23', open: 1255.03, high: 1271.5, low: 1252.02, close: 1266.05, volume: 11615 }])
-    expect(publicDailyBarsUrl('600519')).toContain('secid=1.600519')
-    expect(publicDailyBarsUrl('600519')).toContain('fqt=1')
-    expect(publicDailyBarsUrl('600519')).toContain('klt=101')
-    expect(publicDailyBarsUrl('600519')).toContain('lmt=1200')
-  })
-
-  it('loads bars through the injected fetcher', async () => {
+describe('TradingView daily bars loader', () => {
+  it('loads bars from /api/market/klines through the injected fetcher', async () => {
     const fetcher = vi.fn(async () => ({
       ok: true,
-      json: async () => ({ data: { klines: ['2026-09-23,1,2,3,1.5,9'] } }),
+      json: async () => ({ data: [{ date: '2026-09-23', open: 100, high: 105, low: 98, close: 103, volume: 900 }] }),
     }))
-    const bars = await fetchPublicDailyBars('000001', fetcher as unknown as typeof fetch)
+    const bars = await fetchPublicDailyBars('NASDAQ:AAPL', fetcher as unknown as typeof fetch)
     const calls = fetcher.mock.calls as unknown as unknown[][]
-    expect(String(calls[0]?.[0])).toContain('secid=0.000001')
-    expect(bars[0]?.high).toBe(3)
+    expect(String(calls[0]?.[0])).toContain('/api/market/klines?')
+    expect(String(calls[0]?.[0])).toContain('symbol=NASDAQ%3AAAPL')
+    expect(bars[0]?.high).toBe(105)
     const failed = vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) }))
-    await expect(fetchPublicDailyBars('600519', failed as unknown as typeof fetch)).rejects.toThrow(/503/)
+    await expect(fetchPublicDailyBars('NASDAQ:AAPL', failed as unknown as typeof fetch)).rejects.toThrow(/503/)
   })
 })
 
 describe('resolveFibTarget', () => {
-  it('keeps a selected Shanghai code and drops unsupported markets', async () => {
-    await expect(resolveFibTarget('600519', cn('600519', '贵州茅台'))).resolves.toEqual({
-      code: '600519',
-      name: '贵州茅台',
-      tvSymbol: 'SSE:600519',
-    })
-    const us: StockSearchResult = {
-      analysisCode: 'AAPL.US',
-      symbol: 'AAPL.US',
-      code: 'AAPL',
+  it('accepts US stocks and crypto, and rejects A-shares', async () => {
+    await expect(resolveFibTarget('NASDAQ:AAPL', us('NASDAQ:AAPL', 'Apple'))).resolves.toEqual({
+      code: 'NASDAQ:AAPL',
       name: 'Apple',
-      market: 'us',
-      assetType: 'stock',
-      aliases: [],
-    }
-    await expect(resolveFibTarget('AAPL.US', us)).resolves.toBeNull()
-    await expect(resolveFibTarget('832735', cn('832735', '北交示例'))).resolves.toBeNull()
+      tvSymbol: 'NASDAQ:AAPL',
+    })
+    await expect(resolveFibTarget('BINANCE:BTCUSDT', crypto('BINANCE:BTCUSDT', 'Bitcoin'))).resolves.toEqual({
+      code: 'BINANCE:BTCUSDT',
+      name: 'Bitcoin',
+      tvSymbol: 'BINANCE:BTCUSDT',
+    })
+    await expect(resolveFibTarget('600519', null)).resolves.toBeNull()
   })
 })
 
 describe('buildFibChartView', () => {
-  it('returns a drawing when the public bars cover the lookback', async () => {
+  it('returns a drawing when TradingView bars cover the lookback', async () => {
     const fetcher = vi.fn(async () => ({
       ok: true,
-      json: async () => ({ data: { klines: klineRows(25) } }),
+      json: async () => ({ data: risingBars(25) }),
     }))
-    const result = await buildFibChartView('000001', cn('000001', '平安银行'), 'd120', fetcher as unknown as typeof fetch)
+    const result = await buildFibChartView('NASDAQ:NVDA', us('NASDAQ:NVDA', 'NVIDIA'), 'd120', fetcher as unknown as typeof fetch)
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.view.tvSymbol).toBe('SZSE:000001')
+    expect(result.view.tvSymbol).toBe('NASDAQ:NVDA')
     expect(result.view.bars).toHaveLength(result.view.drawing.bars)
     expect(result.view.bars[0]?.open).toBeGreaterThan(0)
     expect(result.view.drawing.levels.map((level) => level.ratio)).toContain(0.382)
@@ -180,8 +169,4 @@ function bar(date: string, low: number): FibBar {
 
 function risingBars(count: number): FibBar[] {
   return Array.from({ length: count }, (_, index) => bar(`2024-03-${String(index + 1).padStart(2, '0')}`, 10 + index))
-}
-
-function klineRows(count: number): string[] {
-  return risingBars(count).map((item) => `${item.date},${item.open},${item.close},${item.high},${item.low},${item.volume}`)
 }

@@ -5,12 +5,13 @@ from __future__ import annotations
 import re
 
 from core.deepseek import DEEPSEEK_CONTEXT_WINDOW
+from core.muse import MUSE_CONTEXT_WINDOW
 
 UNKNOWN_MODEL_CONTEXT_WINDOW = 64_000
 
 _CONTEXT_WINDOW_PATTERNS: tuple[tuple[re.Pattern[str], int], ...] = (
-    (re.compile(r"gemini-2", re.I), 1_000_000),
-    (re.compile(r"gemini-3", re.I), 128_000),
+    (re.compile(r"gemini-[23]", re.I), 1_000_000),
+    (re.compile(r"muse-", re.I), MUSE_CONTEXT_WINDOW),
     (re.compile(r"claude-(?:opus|sonnet|haiku)|claude", re.I), 200_000),
     (re.compile(r"minimax-m3", re.I), 1_000_000),
     (re.compile(r"gpt-4o|gpt-4\.1|gpt-4|\bo[34](?:-|$)|gpt-5|reasoning", re.I), 128_000),

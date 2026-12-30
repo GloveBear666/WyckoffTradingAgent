@@ -17,16 +17,22 @@ describe('API middleware', () => {
     expect(response.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:5173')
   })
 
-  it('allows Cloudflare Pages preview subdomains', async () => {
-    const origin = 'https://cursor-shadow-ledger-web-a967.wyckoff-analysis.pages.dev'
-    const response = await app.request('/api/health', {
-      headers: { Origin: origin },
+  it('blocks arbitrary pages.dev origins and only allows explicit ALLOWED_ORIGINS', async () => {
+    const evilOrigin = 'https://attacker.pages.dev'
+    const blocked = await app.request('/api/health', {
+      headers: { Origin: evilOrigin },
     }, { CHAT_TOOL_APPROVAL_SECRET: 'a'.repeat(64) })
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(origin)
+    expect(blocked.headers.get('Access-Control-Allow-Origin')).toBeNull()
+
+    const allowedOrigin = 'https://wyckoff.example.com'
+    const allowed = await app.request('/api/health', {
+      headers: { Origin: allowedOrigin },
+    }, { CHAT_TOOL_APPROVAL_SECRET: 'a'.repeat(64), ALLOWED_ORIGINS: allowedOrigin })
+    expect(allowed.headers.get('Access-Control-Allow-Origin')).toBe(allowedOrigin)
   })
 
-  it('fails readiness when the production chat signing secret is absent', async () => {
-    const response = await app.request('/api/health')
+  it('fails readiness when non-selfhost mode lacks the chat signing secret', async () => {
+    const response = await app.request('/api/health', {}, { SELFHOST_MODE: 'false' })
 
     expect(response.status).toBe(503)
     expect(await response.json()).toEqual({

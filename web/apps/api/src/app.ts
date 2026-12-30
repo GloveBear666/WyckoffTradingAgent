@@ -7,6 +7,20 @@ import type { AgentRunMessage } from './services/agent-run'
 import { logUnhandledWorkerError } from './services/request-observability'
 
 export type Env = {
+  SELFHOST_MODE?: string
+  SELFHOST_AUTH_TOKEN?: string
+  SELFHOST_DATA_DIR?: string
+  ALLOWED_ORIGINS?: string
+  ALLOWED_CUSTOM_MODEL_ORIGINS?: string
+  TRADINGVIEW_SESSION_ID?: string
+  TRADINGVIEW_SESSION_ID_SIGN?: string
+  TRADINGVIEW_AUTH_TOKEN?: string
+  GEMINI_API_KEY?: string
+  GEMINI_MODEL?: string
+  GEMINI_BASE_URL?: string
+  MUSE_API_KEY?: string
+  MUSE_MODEL?: string
+  MUSE_BASE_URL?: string
   SUPABASE_URL?: string
   SUPABASE_ANON_KEY?: string
   SUPABASE_SERVICE_ROLE_KEY?: string
@@ -39,22 +53,31 @@ const LOCAL_DEV_ORIGINS = [
   'http://localhost:5173',
   'http://localhost:5174',
   'http://localhost:5175',
+  'http://localhost:8787',
   'http://127.0.0.1:5173',
   'http://127.0.0.1:5174',
   'http://127.0.0.1:5175',
+  'http://127.0.0.1:8787',
 ]
-const STATIC_PAGES_ORIGINS = new Set([
-  'https://wyckoff-analysis.pages.dev',
-  'https://wyckoff.pages.dev',
-])
 
-export function isAllowedCorsOrigin(origin: string): boolean {
-  if (LOCAL_DEV_ORIGINS.includes(origin) || STATIC_PAGES_ORIGINS.has(origin)) return true
-  try {
-    return new URL(origin).hostname.endsWith('.pages.dev')
-  } catch {
-    return false
+function parseAllowedOrigins(raw?: string): Set<string> {
+  const out = new Set<string>()
+  for (const item of String(raw || '').split(',')) {
+    const trimmed = item.trim().replace(/\/+$/, '')
+    if (!trimmed) continue
+    try {
+      out.add(new URL(trimmed).origin)
+    } catch {
+      // Ignore malformed origin entries.
+    }
   }
+  return out
+}
+
+export function isAllowedCorsOrigin(origin: string, configuredOrigins?: string): boolean {
+  if (LOCAL_DEV_ORIGINS.includes(origin)) return true
+  const extra = parseAllowedOrigins(configuredOrigins)
+  return extra.has(origin)
 }
 
 export function createApiApp(readinessCheck: RuntimeReadinessCheck = () => []) {
@@ -63,7 +86,7 @@ export function createApiApp(readinessCheck: RuntimeReadinessCheck = () => []) {
   app.use('*', requestId({ limitLength: 128 }))
   app.use('*', secureHeaders())
   app.use('*', cors({
-    origin: (origin) => (origin && isAllowedCorsOrigin(origin) ? origin : null),
+    origin: (origin, c) => (origin && isAllowedCorsOrigin(origin, c.env?.ALLOWED_ORIGINS) ? origin : null),
     credentials: true,
   }))
   app.use('/api/*', bodyLimit({

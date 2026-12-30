@@ -162,16 +162,7 @@ def _cmd_update(_args):
     try:
         subprocess.check_call(_upgrade_package_cmd())
         _ensure_playwright_chromium()
-        url = "https://wyckoff-analysis.pages.dev/"
-        try:
-            subprocess.run(["pbcopy"], input=url.encode(), check=True)
-        except FileNotFoundError:
-            try:
-                subprocess.run(["xclip", "-selection", "clipboard"], input=url.encode(), check=True)
-            except FileNotFoundError:
-                logger.debug("no clipboard tool available", exc_info=True)
-        print(f"\n✓ 升级完成！请重新运行 wyckoff。\n  Web 版已复制到剪切板: {url}")
-        print("  浏览器搜索：TUI 首次使用时会弹窗授权并自动拉起调试 Chrome（/browser start）")
+        print("\n✓ 升级完成！请重新运行 wyckoff。")
     except subprocess.CalledProcessError as e:
         print(f"\n✗ 升级失败: {e}")
         sys.exit(1)
@@ -269,22 +260,23 @@ def _model_list():
 def _model_add():
     from cli.auth import load_model_configs, save_model_entry, set_default_model
 
-    model_id = input("别名 (如 gemini, longcat): ").strip().lower()
+    model_id = input("别名 (如 gemini, muse): ").strip().lower()
     if not model_id:
         print("已取消")
         return
-    provider = input("供应商 (gemini/openai/deepseek/claude): ").strip().lower()
-    if provider not in ("gemini", "openai", "deepseek", "claude"):
+    provider = input("供应商 (gemini/muse/openai/deepseek/claude): ").strip().lower()
+    if provider not in ("gemini", "muse", "openai", "deepseek", "claude"):
         print(f"✗ 不支持: {provider}")
         sys.exit(1)
     import getpass
 
-    api_key = getpass.getpass("API Key (购买: https://www.1route.dev/register?aff=359904261): ").strip()
+    api_key = getpass.getpass("API Key: ").strip()
     if not api_key:
         print("已取消")
         return
     default_models = {
-        "gemini": "gemini-2.0-flash",
+        "gemini": "gemini-2.5-flash",
+        "muse": "muse-spark-1.3",
         "openai": "gpt-4o",
         "deepseek": "deepseek-v4-flash",
         "claude": "claude-sonnet-4-20250514",
@@ -439,8 +431,13 @@ def _cmd_config(args):
     )
 
     CONFIG_KEYS = {
-        "tushare": ("tushare_token", "Tushare Token", "TUSHARE_TOKEN", "secret"),
-        "tickflow": ("tickflow_api_key", "TickFlow API Key", "TICKFLOW_API_KEY", "secret"),
+        "tradingview_session": ("tradingview_session_id", "TradingView Session ID", "TRADINGVIEW_SESSION_ID", "secret"),
+        "tradingview_sign": (
+            "tradingview_session_id_sign",
+            "TradingView Session Sign",
+            "TRADINGVIEW_SESSION_ID_SIGN",
+            "secret",
+        ),
         "stream_timeout": ("stream_chunk_timeout_seconds", "模型空闲/首token超时(秒)", "", "timeout"),
         "tool_timeout": ("tool_timeout_seconds", "工具执行超时(秒)", "", "timeout"),
     }

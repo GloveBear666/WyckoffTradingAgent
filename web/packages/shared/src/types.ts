@@ -4,16 +4,24 @@ export interface UserSettings {
   gemini_api_key?: string
   gemini_model?: string
   gemini_base_url?: string
+  muse_api_key?: string
+  muse_model?: string
+  muse_base_url?: string
   openai_api_key?: string
   openai_model?: string
   openai_base_url?: string
   deepseek_api_key?: string
   deepseek_model?: string
   deepseek_base_url?: string
+  anthropic_api_key?: string
+  anthropic_model?: string
+  anthropic_base_url?: string
   custom_providers?: Record<string, { apikey?: string; model?: string; baseurl?: string }>
   feishu_webhook?: string
   wecom_webhook?: string
   dingtalk_webhook?: string
+  tradingview_session_id?: string
+  tradingview_session_id_sign?: string
   tushare_token?: string
   tickflow_api_key?: string
   tg_bot_token?: string

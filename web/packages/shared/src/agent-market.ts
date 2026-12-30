@@ -20,46 +20,69 @@ export type ValueSnapshotReason = 'unsupported-market' | 'missing-source' | 'not
 
 export interface ValueSnapshot {
   symbol: string
-  source: 'tickflow' | 'tushare' | 'none'
+  source: 'tradingview' | 'tickflow' | 'tushare' | 'none'
   metrics: FundamentalMetric | null
   reason?: ValueSnapshotReason
   fetched_at?: string
 }
 
-export const TICKFLOW_PURCHASE = 'https://tickflow.org/auth/register?ref=5N4NKTCPL4'
+export const TICKFLOW_PURCHASE = ''
 
 type Fetcher = typeof globalThis.fetch
 
 export function normalizeCode(code: string | number): string {
-  const raw = String(code ?? '').trim().toUpperCase()
-  return /^\d+$/.test(raw) && raw.length < 6 ? raw.padStart(6, '0') : raw
+  return String(code ?? '').trim().toUpperCase()
 }
 
 export function isCnSymbol(code: string): boolean {
-  return /^\d{6}$/.test(code.trim())
+  const c = code.trim().toUpperCase()
+  return /^\d{6}(?:\.(?:SH|SZ|BJ))?$/.test(c) || /^(?:SSE|SZSE|BSE):/.test(c)
+}
+
+export function isCryptoSymbol(code: string): boolean {
+  const c = code.trim().toUpperCase()
+  if (/^(?:BINANCE|COINBASE|BYBIT|OKX|KRAKEN|BITSTAMP|BITFINEX|KUCOIN|CRYPTOCAP):/.test(c)) return true
+  if (c.endsWith('.CRYPTO') || c.includes('/') || /-USD(T)?$/.test(c)) return true
+  if (/^(BTC|ETH|SOL|BNB|XRP|ADA|DOGE|AVAX|DOT|LINK|LTC|BCH|SUI|TON|TRX|ARB|OP|ATOM|UNI|NEAR|APT|FIL|PEPE|SHIB|AAVE|HYPE|TAO|RENDER)$/.test(c)) return true
+  return c.length >= 6 && /(USDT|USDC|BUSD)$/.test(c)
+}
+
+export function isUsEquitySymbol(code: string): boolean {
+  const c = code.trim().toUpperCase()
+  if (!c || isCnSymbol(c) || isCryptoSymbol(c) || /\.(SH|SZ|BJ|HK)$/.test(c)) return false
+  if (/^(?:NASDAQ|NYSE|AMEX|ARCA|BATS|CBOE|TVC|SP|DJ):[A-Z0-9.-]{1,16}$/.test(c)) return true
+  return /^[A-Z][A-Z0-9.-]{0,15}(?:\.US)?$/.test(c)
 }
 
 export function isTickFlowMarketSymbol(code: string): boolean {
-  const c = code.trim().toUpperCase()
-  return /^\d{5}\.HK$/.test(c) || /^[A-Z][A-Z0-9.-]{0,15}\.US$/.test(c)
+  return isUsEquitySymbol(code) || isCryptoSymbol(code)
 }
 
 export function isSupportedKlineCode(code: string): boolean {
-  return isCnSymbol(code) || isTickFlowMarketSymbol(code)
+  if (isCnSymbol(code)) return false
+  return isUsEquitySymbol(code) || isCryptoSymbol(code)
 }
 
-/** Normalize holdings codes: CN 6-digit, HK NNNNN.HK, US TICKER.US. Empty if unsupported.
- * Does not pad short digit strings into fake A-share codes (e.g. "6881" stays invalid). */
+/** Normalize holdings codes for US Equities & Cryptocurrencies only (excludes China A-shares/HK). */
 export function normalizePortfolioCode(raw: string | number): string {
-  const c = String(raw ?? '').trim().toUpperCase()
-  if (!c) return ''
-  if (isCnSymbol(c)) return c
-  const hk = c.match(/^(\d{1,5})\.HK$/)
-  if (hk) return `${hk[1]!.padStart(5, '0')}.HK`
-  if (isTickFlowMarketSymbol(c)) return c
-  if (/^[A-Z][A-Z0-9.-]{0,15}$/.test(c)) {
-    const withUs = `${c}.US`
-    return isTickFlowMarketSymbol(withUs) ? withUs : ''
+  const c = String(raw ?? '').trim().toUpperCase().replace(/\s+/g, '')
+  if (!c || isCnSymbol(c) || /\.(SH|SZ|BJ|HK)$/.test(c)) return ''
+  if (isCryptoSymbol(c)) {
+    if (c.includes(':')) return c
+    const clean = c.endsWith('.CRYPTO') ? c.slice(0, -7) : c
+    if (clean.includes('-')) {
+      const [base, quote] = clean.split('-', 2)
+      return quote === 'USD' ? `COINBASE:${base}USD` : `BINANCE:${base}${quote}`
+    }
+    if (clean.includes('/')) {
+      const [base, quote] = clean.split('/', 2)
+      return `BINANCE:${base}${quote}`
+    }
+    return /(USDT|USDC|BUSD|USD)$/.test(clean) ? `BINANCE:${clean}` : `BINANCE:${clean}USDT`
+  }
+  if (isUsEquitySymbol(c)) {
+    if (c.includes(':')) return c
+    return c.endsWith('.US') ? c : `${c}.US`
   }
   return ''
 }
@@ -68,90 +91,40 @@ export function isSupportedPortfolioCode(code: string | number): boolean {
   return Boolean(normalizePortfolioCode(code))
 }
 
-export function detectMarket(code: string): 'cn' | 'hk' | 'us' {
-  const c = code.trim().toUpperCase()
-  if (isCnSymbol(c)) return 'cn'
-  if (/^\d{5}\.HK$/.test(c)) return 'hk'
-  return 'us'
+export function detectMarket(code: string): 'us' | 'crypto' {
+  return isCryptoSymbol(code) ? 'crypto' : 'us'
 }
 
 export function normalizeTickFlowSymbol(code: string): string {
-  const c = code.trim().toUpperCase()
-  if (isTickFlowMarketSymbol(c)) return c
-  if (!isCnSymbol(c)) return c
-  if (c.startsWith('0') || c.startsWith('1') || c.startsWith('2') || c.startsWith('3')) return `${c}.SZ`
-  if (c.startsWith('4') || c.startsWith('8') || c.startsWith('9')) return `${c}.BJ`
-  return `${c}.SH`
+  return normalizePortfolioCode(code) || code.trim().toUpperCase()
 }
 
 export function normalizeTushareCode(code: string): string {
-  const c = code.replace(/\.\w+$/, '')
-  if (!/^\d{6}$/.test(c)) return code
-  if (c.startsWith('6') || c.startsWith('5')) return `${c}.SH`
-  if (c.startsWith('4') || c.startsWith('8') || c.startsWith('9')) return `${c}.BJ`
-  return `${c}.SZ`
+  return code.trim().toUpperCase()
 }
 
 export async function fetchValueSnapshotWithFetch(
   fetcher: Fetcher,
   code: string,
-  keys: { tickflow: string | null; tushare: string | null },
+  _keys: { tickflow?: string | null; tushare?: string | null } = {},
 ): Promise<ValueSnapshot> {
-  const symbol = isCnSymbol(code) ? normalizeTickFlowSymbol(code) : code.trim().toUpperCase()
   const fetched_at = new Date().toISOString()
-  if (!isCnSymbol(code)) return { symbol, source: 'none', metrics: null, reason: 'unsupported-market', fetched_at }
-  if (!keys.tickflow && !keys.tushare) return { symbol, source: 'none', metrics: null, reason: 'missing-source', fetched_at }
-  const tickflow = keys.tickflow ? await tryTickFlowSnapshot(fetcher, code, keys.tickflow) : null
-  if (tickflow) return { symbol, source: 'tickflow', metrics: tickflow, fetched_at }
-  const tushare = keys.tushare ? await tryTushareSnapshot(fetcher, code, keys.tushare) : null
-  if (tushare) return { symbol, source: 'tushare', metrics: tushare, fetched_at }
+  if (!isSupportedKlineCode(code)) {
+    return { symbol: code.trim().toUpperCase(), source: 'none', metrics: null, reason: 'unsupported-market', fetched_at }
+  }
+  const symbol = normalizePortfolioCode(code) || code.trim().toUpperCase()
+  try {
+    const resp = await fetcher(`/api/market/fundamentals?symbol=${encodeURIComponent(symbol)}`)
+    if (resp.ok) {
+      const payload = (await resp.json()) as Record<string, unknown>
+      const raw = (payload.data ?? payload) as Record<string, unknown>
+      const metrics = raw ? normalizeFinancialRecord(raw, symbol) : null
+      if (metrics) return { symbol, source: 'tradingview', metrics, fetched_at }
+    }
+  } catch {
+    // Fall through to not-found.
+  }
   return { symbol, source: 'none', metrics: null, reason: 'not-found', fetched_at }
-}
-
-async function tryTickFlowSnapshot(fetcher: Fetcher, code: string, apiKey: string): Promise<FundamentalMetric | null> {
-  try {
-    const symbol = normalizeTickFlowSymbol(code)
-    const params = new URLSearchParams({ symbols: symbol, latest: 'true' })
-    const resp = await fetcher(`/api/llm-proxy/v1/financials/metrics?${params}`, {
-      headers: { 'x-api-key': apiKey, 'X-Target-URL': 'https://api.tickflow.org' },
-    })
-    if (!resp.ok) return null
-    const record = findFinancialRecord(await resp.json(), symbol)
-    return record ? normalizeFinancialRecord(record, symbol) : null
-  } catch {
-    return null
-  }
-}
-
-async function tryTushareSnapshot(fetcher: Fetcher, code: string, token: string): Promise<FundamentalMetric | null> {
-  try {
-    const tsCode = normalizeTushareCode(code)
-    const fields = 'ts_code,end_date,ann_date,eps,bps,cfps,roe,roe_dt,or_yoy,netprofit_yoy,grossprofit_margin,netprofit_margin,debt_to_assets,ocf_to_or,inv_turn'
-    const json = await tusharePostWithFetch(fetcher, token, 'fina_indicator', { ts_code: tsCode }, fields)
-    const items = json?.data?.items
-    const fieldNames = json?.data?.fields
-    if (!Array.isArray(items) || !Array.isArray(fieldNames) || items.length === 0) return null
-    const row = items[0]!
-    return normalizeFinancialRecord(Object.fromEntries(fieldNames.map((field, index) => [field, row[index]])), tsCode)
-  } catch {
-    return null
-  }
-}
-
-async function tusharePostWithFetch(
-  fetcher: Fetcher,
-  token: string,
-  api_name: string,
-  params: Record<string, string>,
-  fields: string,
-) {
-  const resp = await fetcher('/api/llm-proxy/', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Target-URL': 'https://api.tushare.pro' },
-    body: JSON.stringify({ api_name, token, params, fields }),
-  })
-  if (!resp.ok) return null
-  return (await resp.json()) as { data?: { fields?: string[]; items?: unknown[][] } }
 }
 
 function normalizeFinancialRecord(record: Record<string, unknown>, fallbackSymbol: string): FundamentalMetric | null {

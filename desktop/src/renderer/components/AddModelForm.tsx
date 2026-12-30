@@ -4,7 +4,13 @@ import { collect } from '../lib/ipc'
 
 const t = (key: string, params?: Record<string, string | number>) => window.WyckoffI18n.t(key, params)
 
-const PROVIDERS = ['openai', 'deepseek', 'gemini', 'claude']
+const PROVIDERS = ['gemini', 'muse', 'openai', 'deepseek', 'claude']
+const THINKING_PROVIDERS = new Set(['gemini', 'muse', 'deepseek'])
+const THINKING_OPTIONS: Record<string, string[]> = {
+  gemini: ['', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+  muse: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+  deepseek: ['off', 'low', 'high', 'max'],
+}
 
 interface Props {
   onAdded: () => Promise<void> | void
@@ -31,7 +37,7 @@ export function AddModelForm ({ onAdded, onMessage }: Props) {
       model: fields.model.trim(),
       api_key: fields.api_key.trim(),
       base_url: fields.base_url.trim(),
-      thinking_level: provider === 'deepseek' ? fields.thinking_level : ''
+      thinking_level: THINKING_PROVIDERS.has(provider) ? fields.thinking_level : ''
     }
     if (!payload.id || !payload.model || !payload.api_key) {
       setError(t('models.required'))
@@ -87,11 +93,13 @@ export function AddModelForm ({ onAdded, onMessage }: Props) {
             value={fields.api_key} onChange={set('api_key')} />
           <Field label={t('models.fieldBaseUrl')} placeholder={t('models.fieldBaseUrlPlaceholder')}
             value={fields.base_url} onChange={set('base_url')} />
-          {provider === 'deepseek' ? (
+          {THINKING_PROVIDERS.has(provider) ? (
             <div className="mfield">
               <label className="mflab">{t('models.fieldThinkingLevel')}</label>
               <select className="sel" value={fields.thinking_level} onChange={(e) => set('thinking_level')(e.target.value)}>
-                {['off', 'low', 'high', 'max'].map((level) => <option key={level} value={level}>{level}</option>)}
+                {(THINKING_OPTIONS[provider] || ['low', 'high']).map((level) => (
+                  <option key={level || 'default'} value={level}>{level || 'default'}</option>
+                ))}
               </select>
             </div>
           ) : null}

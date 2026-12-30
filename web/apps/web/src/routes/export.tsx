@@ -1,20 +1,16 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Download, FileSpreadsheet, Loader2, Package } from 'lucide-react'
 import { StockSearchBox, matchesSelectedQuery, useStockSearch, type StockSearchController } from '@/components/stock-search-box'
-import { supabase } from '@/lib/supabase'
-import { useAuthStore } from '@/stores/auth'
 import { usePreferences } from '@/lib/preferences'
 import { resolveStockQuery } from '@/lib/market-search'
 import {
   arrayToCSV,
   buildEnhancedRows,
-  buildKlineParams,
   createZipBlob,
   downloadBlob,
   exportSymbolFromStock,
   normalizeExportSymbol,
   parseExportSymbols,
-  parseTickFlowToRows,
   type ExportAdjust,
   type ExportDataset,
   type ExportRow,
@@ -37,19 +33,9 @@ interface ExportFetchParams {
   adjust: ExportAdjust
 }
 
-async function getTickFlowKey(userId: string): Promise<string | null> {
-  const { data } = await supabase
-    .from('user_settings')
-    .select('tickflow_api_key')
-    .eq('user_id', userId)
-    .single()
-  return data?.tickflow_api_key || null
-}
-
 export function ExportPage() {
-  const user = useAuthStore((s) => s.user)
   const { t } = usePreferences()
-  const state = useExportState(user?.id)
+  const state = useExportState()
 
   return (
     <div className="flex h-full flex-col p-6">
@@ -66,7 +52,7 @@ export function ExportPage() {
   )
 }
 
-function useExportState(userId: string | undefined) {
+function useExportState() {
   const { t } = usePreferences()
   const [mode, setMode] = useState<ExportMode>('single')
   const search = useStockSearch('export')
@@ -95,11 +81,6 @@ function useExportState(userId: string | undefined) {
   const previewRows = useMemo(() => selectColumns(activeRows.slice(0, 10), columnsFromSet(columnSet, columns)), [activeRows, columnSet, columns])
 
   async function handleExport() {
-    const apiKey = userId ? await getTickFlowKey(userId) : null
-    if (!apiKey) {
-      setError(t('export.configureTickflow'))
-      return
-    }
     const validation = await resolveExportSymbols(mode, search, batchText, t)
     if (validation.error) {
       setError(validation.error)
@@ -111,7 +92,7 @@ function useExportState(userId: string | undefined) {
     }
     resetExportOutput(setError, setDatasets, setBatchResults, setActiveIndex, setSelectedColumns, setColumnFilter)
     setLoading(true)
-    const result = await collectExportDatasets(apiKey, validation.symbols, { days, endOffset, adjust })
+    const result = await collectExportDatasets('tradingview', validation.symbols, { days, endOffset, adjust })
     setDatasets(result.datasets)
     setBatchResults(result.batchResults)
     setError(result.datasets.length ? '' : t('export.failed'))
@@ -391,13 +372,20 @@ function ColumnPicker(props: {
   )
 }
 
-async function fetchDataset(apiKey: string, symbol: string, days: number, endOffset: number, adjust: ExportAdjust): Promise<ExportDataset> {
-  const params = buildKlineParams(symbol, days, endOffset, adjust)
-  const resp = await fetch(`/api/llm-proxy/v1/klines?${params}`, {
-    headers: { 'x-api-key': apiKey, 'X-Target-URL': 'https://api.tickflow.org' },
-  })
-  if (!resp.ok) throw new Error(`TickFlow ${resp.status}: ${(await resp.text()).slice(0, 180)}`)
-  const rawRows = parseTickFlowToRows(await resp.json())
+async function fetchDataset(_apiKey: string, symbol: string, days: number, _endOffset: number, adjust: ExportAdjust): Promise<ExportDataset> {
+  const tvAdjust = adjust === 'hfq' ? 'dividends' : 'splits'
+  const params = new URLSearchParams({ symbol, interval: '1D', bars: String(days), adjust: tvAdjust })
+  const resp = await fetch(`/api/market/klines?${params}`)
+  if (!resp.ok) throw new Error(`TradingView ${resp.status}: ${(await resp.text()).slice(0, 180)}`)
+  const payload = (await resp.json()) as { data?: Array<{ date: string; open: number; high: number; low: number; close: number; volume: number }> }
+  const rawRows: ExportRow[] = (payload.data || []).map((row) => ({
+    date: row.date,
+    open: Number(row.open || 0),
+    high: Number(row.high || 0),
+    low: Number(row.low || 0),
+    close: Number(row.close || 0),
+    volume: Number(row.volume || 0),
+  }))
   if (!rawRows.length) throw new Error('no data')
   return { symbol, fileStem: safeStem(symbol), rawRows, enhancedRows: buildEnhancedRows(rawRows) }
 }

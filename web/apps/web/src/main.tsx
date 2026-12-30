@@ -11,9 +11,6 @@ import { WyckoffLoading } from '@/components/loading'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { AppUpdateGate } from '@/components/app-update-gate'
 import { PreferencesProvider } from '@/lib/preferences'
-import { installCloudflareWebAnalytics } from '@/lib/product-analytics'
-
-installCloudflareWebAnalytics()
 
 // 手机遥控页。独立外壳 —— 不套 AppLayout（那是桌面侧栏布局），也不进 AuthGuard
 // 的重定向流程（未登录时它自己显示「需要重新扫码」而不是跳走）。
@@ -27,7 +24,6 @@ const AnalysisPage = lazy(() => import('@/routes/analysis').then(m => ({ default
 const StockBattlePage = lazy(() => import('@/routes/stock-battle').then(m => ({ default: m.StockBattlePage })))
 const HistoryPage = lazy(() => import('@/routes/history').then(m => ({ default: m.HistoryPage })))
 const ExportPage = lazy(() => import('@/routes/export').then(m => ({ default: m.ExportPage })))
-const PlanetMembershipPage = lazy(() => import('@/routes/planet-membership').then(m => ({ default: m.PlanetMembershipPage })))
 const ShadowPage = lazy(() => import('@/routes/shadow').then(m => ({ default: m.ShadowPage })))
 const FibonacciPage = lazy(() => import('@/routes/fibonacci').then(m => ({ default: m.FibonacciPage })))
 
@@ -64,7 +60,6 @@ createRoot(document.getElementById('root')!).render(
                   <Route path="/battle" element={<StockBattlePage />} />
                   <Route path="/history" element={<HistoryPage />} />
                   <Route path="/export" element={<ExportPage />} />
-                  <Route path="/membership" element={<PlanetMembershipPage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                 </Route>
               </Route>

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { ExternalLink, User, ShieldCheck, Database, Brain, Bell, ChevronDown, Eye, EyeOff, PlugZap } from 'lucide-react'
+import { User, ShieldCheck, Database, Brain, Bell, ChevronDown, Eye, EyeOff, PlugZap } from 'lucide-react'
 import { apiUrl } from '@/lib/api-url'
-import { supabase } from '@/lib/supabase'
+import { isSelfHostWeb, supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { PROVIDERS, PROVIDER_LABELS, PROVIDER_BASE_URLS, PROVIDER_DEFAULT_MODELS } from '@wyckoff/shared'
 import type { Provider } from '@wyckoff/shared'
@@ -41,7 +41,8 @@ export function SettingsPage() {
     showToast,
     chatProvider: form.chatProvider,
     activeModelConfig: form.activeModelConfig,
-    tickflowKey: form.tickflowKey,
+    tradingviewSessionId: form.tradingviewSessionId,
+    tradingviewSessionSign: form.tradingviewSessionSign,
   })
   const canSaveActiveTab =
     activeTab === 'sources'
@@ -67,12 +68,19 @@ export function SettingsPage() {
                 testing={connectivity.testing}
                 testResults={connectivity.testResults}
                 canTestModel={Boolean(form.activeModelConfig?.api_key && form.activeModelConfig?.model)}
-                canTestDataSource={Boolean(form.tickflowKey.trim())}
+                canTestDataSource={true}
                 onTestModel={connectivity.handleModelTest}
                 onTestDataSource={connectivity.handleDataSourceTest}
               />
             )}
-            {activeTab === 'sources' && <SourcesPanel tickflowKey={form.tickflowKey} setTickflowKey={form.setTickflowKey} />}
+            {activeTab === 'sources' && (
+              <SourcesPanel
+                tradingviewSessionId={form.tradingviewSessionId}
+                setTradingviewSessionId={form.setTradingviewSessionId}
+                tradingviewSessionSign={form.tradingviewSessionSign}
+                setTradingviewSessionSign={form.setTradingviewSessionSign}
+              />
+            )}
             {activeTab === 'model' && (
               <ModelPanel chatProvider={form.chatProvider} configs={form.configs} setChatProvider={form.setChatProvider} updateConfig={form.updateConfig} />
             )}
@@ -132,7 +140,14 @@ function useSettingsForm(
   const capability = useSettingsCapabilityView(draft.fields, savedSnapshot)
 
   const loadSettings = useCallback(async (uid: string) => {
-    const { data } = await supabase.from('user_settings').select('*').eq('user_id', uid).single()
+    let data: SettingsRow | null = null
+    if (isSelfHostWeb) {
+      const resp = await fetch(apiUrl('/api/settings')).catch(() => null)
+      if (resp?.ok) data = (await resp.json().catch(() => null)) as SettingsRow | null
+    } else {
+      const res = await supabase.from('user_settings').select('*').eq('user_id', uid).single()
+      data = (res.data as SettingsRow | null) ?? null
+    }
     if (!data) return
     const next = snapshotFromSettingsRow(data)
     draft.applySnapshot(next)
@@ -148,20 +163,33 @@ function useSettingsForm(
     setSaving(true)
     clearToast()
     const snapshot = draft.toSnapshot()
-    const { error } = await supabase.from('user_settings').upsert(buildSettingsPayload({
+    const payload = buildSettingsPayload({
       userId,
       chatProvider: snapshot.chatProvider,
       configs: snapshot.configs,
-      tickflowKey: snapshot.tickflowKey,
+      tradingviewSessionId: snapshot.tradingviewSessionId,
+      tradingviewSessionSign: snapshot.tradingviewSessionSign,
       feishuWebhook: snapshot.feishuWebhook,
       wecomWebhook: snapshot.wecomWebhook,
       dingtalkWebhook: snapshot.dingtalkWebhook,
       tgBotToken: snapshot.tgBotToken,
       tgChatId: snapshot.tgChatId,
-    }))
+    })
+    let saveError: string | null = null
+    if (isSelfHostWeb) {
+      const resp = await fetch(apiUrl('/api/settings'), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch((err) => ({ ok: false, statusText: String(err) }) as Response)
+      if (!resp.ok) saveError = resp.statusText || 'save failed'
+    } else {
+      const { error } = await supabase.from('user_settings').upsert(payload)
+      if (error) saveError = error.message
+    }
     setSaving(false)
-    if (!error) setSavedSnapshot({ ...snapshot, configs: cloneProviderConfigs(snapshot.configs) })
-    showToast(error ? t('settings.saveFailed', { message: error.message }) : t('settings.saved'), error ? 'error' : 'success')
+    if (!saveError) setSavedSnapshot({ ...snapshot, configs: cloneProviderConfigs(snapshot.configs) })
+    showToast(saveError ? t('settings.saveFailed', { message: saveError }) : t('settings.saved'), saveError ? 'error' : 'success')
   }, [clearToast, draft.toSnapshot, showToast, t, userId])
 
   return {
@@ -175,9 +203,10 @@ function useSettingsForm(
 }
 
 function useSettingsDraftState() {
-  const [chatProvider, setChatProvider] = useState<Provider>('1route')
+  const [chatProvider, setChatProvider] = useState<Provider>('gemini')
   const [configs, setConfigs] = useState<Record<string, ProviderConfig>>(() => buildDefaultProviderConfigs())
-  const [tickflowKey, setTickflowKey] = useState('')
+  const [tradingviewSessionId, setTradingviewSessionId] = useState('')
+  const [tradingviewSessionSign, setTradingviewSessionSign] = useState('')
   const [feishuWebhook, setFeishuWebhook] = useState('')
   const [wecomWebhook, setWecomWebhook] = useState('')
   const [dingtalkWebhook, setDingtalkWebhook] = useState('')
@@ -185,19 +214,22 @@ function useSettingsDraftState() {
   const [tgChatId, setTgChatId] = useState('')
 
   const fields = {
-    chatProvider, setChatProvider, configs, tickflowKey, setTickflowKey,
+    chatProvider, setChatProvider, configs,
+    tradingviewSessionId, setTradingviewSessionId,
+    tradingviewSessionSign, setTradingviewSessionSign,
     feishuWebhook, setFeishuWebhook, wecomWebhook, setWecomWebhook,
     dingtalkWebhook, setDingtalkWebhook, tgBotToken, setTgBotToken, tgChatId, setTgChatId,
   }
 
   const toSnapshot = useCallback((): SettingsDraftSnapshot => ({
-    chatProvider, configs, tickflowKey, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
-  }), [chatProvider, configs, dingtalkWebhook, feishuWebhook, tgBotToken, tgChatId, tickflowKey, wecomWebhook])
+    chatProvider, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
+  }), [chatProvider, configs, dingtalkWebhook, feishuWebhook, tgBotToken, tgChatId, tradingviewSessionId, tradingviewSessionSign, wecomWebhook])
 
   const applySnapshot = useCallback((next: SettingsDraftSnapshot) => {
     setChatProvider(next.chatProvider)
     setConfigs(cloneProviderConfigs(next.configs))
-    setTickflowKey(next.tickflowKey)
+    setTradingviewSessionId(next.tradingviewSessionId)
+    setTradingviewSessionSign(next.tradingviewSessionSign)
     setFeishuWebhook(next.feishuWebhook)
     setWecomWebhook(next.wecomWebhook)
     setDingtalkWebhook(next.dingtalkWebhook)
@@ -219,19 +251,19 @@ function useSettingsCapabilityView(
   fields: ReturnType<typeof useSettingsDraftState>['fields'],
   savedSnapshot: SettingsDraftSnapshot,
 ) {
-  const { chatProvider, configs, tickflowKey, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId } = fields
+  const { chatProvider, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId } = fields
   const activeModelConfig = configs[chatProvider]
   const savedModelConfig = savedSnapshot.configs[savedSnapshot.chatProvider]
   const settingsCapabilities = useMemo(
     () => buildSettingsCapabilityRows({
-      tickflow: tickflowKey,
-      savedTickflow: savedSnapshot.tickflowKey,
+      tickflow: tradingviewSessionId || 'tradingview-public',
+      savedTickflow: savedSnapshot.tradingviewSessionId || 'tradingview-public',
       modelProviderLabel: PROVIDER_LABELS[chatProvider],
       modelConfig: activeModelConfig,
       savedModelConfig,
       providerMatchesSaved: chatProvider === savedSnapshot.chatProvider,
     }),
-    [tickflowKey, chatProvider, activeModelConfig, savedSnapshot, savedModelConfig],
+    [tradingviewSessionId, chatProvider, activeModelConfig, savedSnapshot, savedModelConfig],
   )
   const settingsCapabilitySummary = useMemo(
     () => summarizeSettingsCapabilities(settingsCapabilities),
@@ -239,9 +271,9 @@ function useSettingsCapabilityView(
   )
   const hasUnsavedDraft = useMemo(
     () => !sameSettingsSnapshot(savedSnapshot, {
-      chatProvider, configs, tickflowKey, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
+      chatProvider, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
     }),
-    [savedSnapshot, chatProvider, configs, tickflowKey, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId],
+    [savedSnapshot, chatProvider, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId],
   )
   return { settingsCapabilities, settingsCapabilitySummary, hasUnsavedDraft }
 }
@@ -252,7 +284,8 @@ function snapshotFromSettingsRow(data: SettingsRow): SettingsDraftSnapshot {
   return {
     chatProvider: provider,
     configs: cloneProviderConfigs(configs),
-    tickflowKey: String(data.tickflow_api_key || ''),
+    tradingviewSessionId: settingString(data.tradingview_session_id),
+    tradingviewSessionSign: settingString(data.tradingview_session_id_sign),
     feishuWebhook: String(data.feishu_webhook || ''),
     wecomWebhook: String(data.wecom_webhook || ''),
     dingtalkWebhook: String(data.dingtalk_webhook || ''),
@@ -265,10 +298,11 @@ function useConnectivityTests(args: {
   showToast: (message: string, kind?: ToastKind) => void
   chatProvider: Provider
   activeModelConfig?: ProviderConfig
-  tickflowKey: string
+  tradingviewSessionId: string
+  tradingviewSessionSign: string
 }) {
   const { t } = usePreferences()
-  const { showToast, chatProvider, activeModelConfig, tickflowKey } = args
+  const { showToast, chatProvider, activeModelConfig, tradingviewSessionId, tradingviewSessionSign } = args
   const [testing, setTesting] = useState<ConnectivityRunning>({ model: false, dataSource: false })
   const [testResults, setTestResults] = useState<ConnectivityState>({ model: null, dataSource: null })
 
@@ -277,10 +311,13 @@ function useConnectivityTests(args: {
     setTestResults((prev) => ({ ...prev, [target]: null }))
     try {
       const token = await currentAccessToken()
-      if (!token) throw new Error(t('settings.testLoginRequired'))
+      if (!isSelfHostWeb && !token) throw new Error(t('settings.testLoginRequired'))
       const response = await fetch(apiUrl(path), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify(payload),
       })
       const data = await response.json().catch(() => ({})) as { ok?: boolean; message?: string; error?: string }
@@ -303,7 +340,6 @@ function useConnectivityTests(args: {
       showToast(t('settings.testModelMissing'), 'error')
       return
     }
-    if (!window.confirm(t('settings.testModelConfirm'))) return
     await runConnectivityTest('model', '/api/settings/test-model', {
       provider: chatProvider,
       api_key: config.api_key,
@@ -313,15 +349,11 @@ function useConnectivityTests(args: {
   }, [activeModelConfig, chatProvider, runConnectivityTest, showToast, t])
 
   const handleDataSourceTest = useCallback(async () => {
-    if (!tickflowKey.trim()) {
-      showToast(t('settings.testDataSourceMissing'), 'error')
-      return
-    }
-    if (!window.confirm(t('settings.testDataSourceConfirm'))) return
     await runConnectivityTest('dataSource', '/api/settings/test-data-source', {
-      tickflow_api_key: tickflowKey,
+      tradingview_session_id: tradingviewSessionId,
+      tradingview_session_id_sign: tradingviewSessionSign,
     })
-  }, [runConnectivityTest, showToast, t, tickflowKey])
+  }, [runConnectivityTest, tradingviewSessionId, tradingviewSessionSign])
 
   return { testing, testResults, handleModelTest, handleDataSourceTest }
 }
@@ -532,13 +564,28 @@ function CapabilityRow({ row }: { row: ReturnType<typeof buildSettingsCapability
   )
 }
 
-function SourcesPanel({ tickflowKey, setTickflowKey }: { tickflowKey: string; setTickflowKey: (value: string) => void }) {
-  const { t } = usePreferences()
+function SourcesPanel({
+  tradingviewSessionId,
+  setTradingviewSessionId,
+  tradingviewSessionSign,
+  setTradingviewSessionSign,
+}: {
+  tradingviewSessionId: string
+  setTradingviewSessionId: (value: string) => void
+  tradingviewSessionSign: string
+  setTradingviewSessionSign: (value: string) => void
+}) {
   return (
     <section className="space-y-4">
-      <PromoPanel icon={<Database size={15} />} title={t('settings.dataSources')} body={t('settings.tickflowPromo')} href="https://tickflow.org/auth/register?ref=5N4NKTCPL4" tone="emerald" />
       <div className="glass-panel rounded-2xl p-5 space-y-4 shadow-sm">
-        <Input label={t('settings.tickflowApiKey')} type="password" value={tickflowKey} onChange={setTickflowKey} placeholder="tf-..." />
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold">TradingView 数据源（美股 &amp; 加密货币）</h3>
+          <p className="text-xs text-muted-foreground">
+            填入 TradingView 订阅账号的 Cookie（sessionid 与可选 sessionid_sign）以解锁实时行情与高级数据权限；留空也可使用公开行情与日 K。
+          </p>
+        </div>
+        <Input label="TradingView sessionid" type="password" value={tradingviewSessionId} onChange={setTradingviewSessionId} placeholder="留空使用公开权限，或填写订阅 sessionid" />
+        <Input label="TradingView sessionid_sign (可选)" type="password" value={tradingviewSessionSign} onChange={setTradingviewSessionSign} placeholder="v3:..." />
       </div>
     </section>
   )
@@ -553,7 +600,6 @@ function ModelPanel({ chatProvider, configs, setChatProvider, updateConfig }: {
   const { t } = usePreferences()
   return (
     <section className="space-y-5">
-      <PromoPanel icon={<Brain size={15} />} title={t('settings.modelConfig')} body={t('settings.oneRoutePromo')} href="https://www.1route.dev/register?aff=359904261" tone="indigo" />
       <div className="glass-panel rounded-2xl p-5 shadow-sm space-y-4">
         <div>
           <label className="mb-1.5 block text-xs font-semibold text-muted-foreground">{t('settings.provider')}</label>
@@ -583,7 +629,7 @@ function ProviderDetails({ provider, config, updateConfig }: {
   const { t } = usePreferences()
   const hasKey = config?.api_key
   return (
-    <details className="group rounded-2xl border border-border bg-card/45 overflow-hidden [&_summary::-webkit-details-marker]:hidden">
+    <details className="group rounded-2xl border border-border bg-card/45 overflow-hidden [&_summary::-webkit-details-marker]:hidden" open={provider === 'gemini' || provider === 'muse'}>
       <summary className="flex items-center justify-between cursor-pointer p-4 text-xs font-bold select-none hover:bg-muted/30 transition-colors">
         <div className="flex items-center gap-2">
           <span>{PROVIDER_LABELS[provider]}</span>
@@ -594,8 +640,7 @@ function ProviderDetails({ provider, config, updateConfig }: {
         </span>
       </summary>
       <div className="space-y-4 border-t border-border/50 p-4 bg-muted/10">
-        {provider === '1route' && <OneRouteInvite />}
-        <Input label={t('settings.apiKey')} type="password" value={config?.api_key || ''} onChange={(value) => updateConfig(provider, 'api_key', value)} placeholder="sk-..." />
+        <Input label={t('settings.apiKey')} type="password" value={config?.api_key || ''} onChange={(value) => updateConfig(provider, 'api_key', value)} placeholder="AIza... / meta-... / sk-..." />
         <Input label={t('settings.model')} value={config?.model || ''} onChange={(value) => updateConfig(provider, 'model', value)} placeholder={PROVIDER_DEFAULT_MODELS[provider]} />
         <Input label={t('settings.baseUrl')} value={config?.base_url || ''} onChange={(value) => updateConfig(provider, 'base_url', value)} placeholder={PROVIDER_BASE_URLS[provider]} />
       </div>
@@ -630,50 +675,6 @@ function NotificationsPanel(props: {
         <Input label="Telegram Chat ID" value={props.tgChatId} onChange={props.setTgChatId} />
       </div>
     </section>
-  )
-}
-
-function PromoPanel({ icon, title, body, href, tone }: {
-  icon: React.ReactNode
-  title: string
-  body: string
-  href: string
-  tone: 'emerald' | 'indigo'
-}) {
-  const { t } = usePreferences()
-  const toneClass = tone === 'emerald'
-    ? 'border-emerald-200/50 bg-gradient-to-br from-emerald-50/70 to-emerald-50/30 dark:from-emerald-500/10 dark:to-transparent text-emerald-950 dark:text-emerald-200'
-    : 'border-indigo-200/50 bg-gradient-to-br from-indigo-50/70 to-indigo-50/30 dark:from-indigo-500/10 dark:to-transparent text-indigo-950 dark:text-indigo-200'
-  const bodyClass = tone === 'emerald'
-    ? 'text-emerald-800 dark:text-emerald-300/95'
-    : 'text-indigo-800 dark:text-indigo-300/95'
-  return (
-    <div className={`rounded-2xl border p-5 shadow-sm ${toneClass}`}>
-      <h3 className="text-sm font-bold flex items-center gap-1.5">
-        {icon}
-        {title}
-      </h3>
-      <p className={`mt-2 text-xs leading-relaxed ${bodyClass}`}>
-        {body}
-        <a href={href} target="_blank" rel="noopener noreferrer" className="ml-1 inline-flex items-center gap-0.5 font-semibold underline underline-offset-2 hover:opacity-80">
-          {t('settings.purchaseLink')}
-          <ExternalLink size={11} />
-        </a>
-      </p>
-    </div>
-  )
-}
-
-function OneRouteInvite() {
-  const { t } = usePreferences()
-  return (
-    <div className="rounded-xl bg-indigo-50/50 dark:bg-indigo-500/5 px-3 py-2 text-xs text-indigo-700 dark:text-indigo-300 border border-indigo-100/50 dark:border-indigo-500/10 leading-relaxed">
-      {t('settings.oneRouteNoAccount')}
-      <a href="https://www.1route.dev/register?aff=359904261" target="_blank" rel="noopener noreferrer" className="ml-1 inline-flex items-center gap-0.5 font-semibold underline hover:opacity-80">
-        {t('settings.oneRouteInvite')}
-        <ExternalLink size={11} />
-      </a>
-    </div>
   )
 }
 
@@ -743,6 +744,7 @@ function buildDefaultProviderConfigs(): Record<string, ProviderConfig> {
 }
 
 async function currentAccessToken(): Promise<string> {
+  if (isSelfHostWeb) return 'selfhost-local'
   const { data } = await supabase.auth.getSession()
   return data.session?.access_token || ''
 }
@@ -751,7 +753,7 @@ function buildProviderConfigsFromSettings(data: SettingsRow): Record<string, Pro
   const custom = parseCustomProviders(data.custom_providers)
   const cfgs = buildDefaultProviderConfigs()
   for (const provider of PROVIDERS) {
-    if (provider === 'gemini' || provider === 'openai' || provider === 'deepseek' || provider === 'anthropic') {
+    if (provider === 'gemini' || provider === 'muse' || provider === 'openai' || provider === 'deepseek' || provider === 'anthropic') {
       cfgs[provider] = {
         api_key: settingString(data[`${provider}_api_key`]),
         model: settingString(data[`${provider}_model`]) || PROVIDER_DEFAULT_MODELS[provider],
@@ -773,7 +775,8 @@ function buildSettingsPayload(args: {
   userId: string
   chatProvider: Provider
   configs: Record<string, ProviderConfig>
-  tickflowKey: string
+  tradingviewSessionId: string
+  tradingviewSessionSign: string
   feishuWebhook: string
   wecomWebhook: string
   dingtalkWebhook: string
@@ -786,6 +789,9 @@ function buildSettingsPayload(args: {
     gemini_api_key: args.configs.gemini?.api_key || '',
     gemini_model: args.configs.gemini?.model || PROVIDER_DEFAULT_MODELS.gemini,
     gemini_base_url: args.configs.gemini?.base_url || PROVIDER_BASE_URLS.gemini,
+    muse_api_key: args.configs.muse?.api_key || '',
+    muse_model: args.configs.muse?.model || PROVIDER_DEFAULT_MODELS.muse,
+    muse_base_url: args.configs.muse?.base_url || PROVIDER_BASE_URLS.muse,
     openai_api_key: args.configs.openai?.api_key || '',
     openai_model: args.configs.openai?.model || PROVIDER_DEFAULT_MODELS.openai,
     openai_base_url: args.configs.openai?.base_url || PROVIDER_BASE_URLS.openai,
@@ -795,25 +801,14 @@ function buildSettingsPayload(args: {
     anthropic_api_key: args.configs.anthropic?.api_key || '',
     anthropic_model: args.configs.anthropic?.model || PROVIDER_DEFAULT_MODELS.anthropic,
     anthropic_base_url: args.configs.anthropic?.base_url || PROVIDER_BASE_URLS.anthropic,
-    custom_providers: buildCustomProviders(args.configs),
-    tickflow_api_key: args.tickflowKey,
+    custom_providers: {},
+    tradingview_session_id: args.tradingviewSessionId,
+    tradingview_session_id_sign: args.tradingviewSessionSign,
     feishu_webhook: args.feishuWebhook,
     wecom_webhook: args.wecomWebhook,
     dingtalk_webhook: args.dingtalkWebhook,
     tg_bot_token: args.tgBotToken,
     tg_chat_id: args.tgChatId,
-  }
-}
-
-function buildCustomProviders(configs: Record<string, ProviderConfig>): Record<string, object> {
-  const oneRoute = configs['1route']
-  if (!oneRoute) return {}
-  return {
-    '1route': {
-      apikey: oneRoute.api_key,
-      model: oneRoute.model || PROVIDER_DEFAULT_MODELS['1route'],
-      baseurl: oneRoute.base_url || PROVIDER_BASE_URLS['1route'],
-    },
   }
 }
 
@@ -837,7 +832,7 @@ function settingString(value: unknown): string {
 }
 
 function resolveProvider(raw: unknown): Provider {
-  return PROVIDERS.includes(raw as Provider) ? raw as Provider : '1route'
+  return PROVIDERS.includes(raw as Provider) ? raw as Provider : 'gemini'
 }
 
 function summaryPillClass(summary: ReturnType<typeof summarizeSettingsCapabilities>): string {
@@ -869,7 +864,8 @@ function statusDotClass(status: ReturnType<typeof buildSettingsCapabilityRows>[n
 interface SettingsDraftSnapshot {
   chatProvider: Provider
   configs: Record<string, ProviderConfig>
-  tickflowKey: string
+  tradingviewSessionId: string
+  tradingviewSessionSign: string
   feishuWebhook: string
   wecomWebhook: string
   dingtalkWebhook: string
@@ -879,9 +875,10 @@ interface SettingsDraftSnapshot {
 
 function emptySettingsSnapshot(): SettingsDraftSnapshot {
   return {
-    chatProvider: '1route',
+    chatProvider: 'gemini',
     configs: buildDefaultProviderConfigs(),
-    tickflowKey: '',
+    tradingviewSessionId: '',
+    tradingviewSessionSign: '',
     feishuWebhook: '',
     wecomWebhook: '',
     dingtalkWebhook: '',
@@ -898,7 +895,8 @@ function cloneProviderConfigs(configs: Record<string, ProviderConfig>): Record<s
 
 function sameSettingsSnapshot(left: SettingsDraftSnapshot, right: SettingsDraftSnapshot): boolean {
   if (left.chatProvider !== right.chatProvider) return false
-  if (left.tickflowKey.trim() !== right.tickflowKey.trim()) return false
+  if (left.tradingviewSessionId.trim() !== right.tradingviewSessionId.trim()) return false
+  if (left.tradingviewSessionSign.trim() !== right.tradingviewSessionSign.trim()) return false
   if (left.feishuWebhook.trim() !== right.feishuWebhook.trim()) return false
   if (left.wecomWebhook.trim() !== right.wecomWebhook.trim()) return false
   if (left.dingtalkWebhook.trim() !== right.dingtalkWebhook.trim()) return false

@@ -318,10 +318,11 @@ async function loadPage(page){
       case 'chatlog':return renderChatLog(c);
       case 'sync':return renderSync(c);
     }
-  }catch(e){c.innerHTML=`<div class="empty">Error: ${e.message}</div>`}
+  }catch(e){c.innerHTML=`<div class="empty">Error: ${escHtml(e?.message||String(e))}</div>`}
 }
 
-function escHtml(s){const d=document.createElement('div');d.textContent=s||'';return d.innerHTML}
+function escHtml(s){const d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML}
+function escJsArg(s){return escHtml(JSON.stringify(s==null?'':String(s)))}
 
 // ═══ Overview ═══
 async function renderOverview(c){
@@ -342,23 +343,19 @@ async function renderOverview(c){
       <div class="card"><div class="card-title">${t('card_memory')}</div><div class="card-value">${memCount}</div><div class="card-sub">${t('stored')}</div></div>
       <div class="card"><div class="card-title">${t('card_sync')}</div><div class="card-value">${syncOk}/${syncTotal}</div><div class="card-sub">${t('synced')}</div></div>
     </div>`;
-  // --- purchase links ---
-  html+=`<div class="card fade-in" style="margin-top:12px;animation-delay:.05s"><div class="card-title">${t('buy_links')}</div><div style="display:flex;gap:12px;flex-wrap:wrap">
-    <a href="https://tickflow.org/auth/register?ref=5N4NKTCPL4" target="_blank" rel="noopener" class="btn-accent" style="text-decoration:none">🔗 ${t('buy_tickflow')}</a>
-    <a href="https://www.1route.dev/register?aff=359904261" target="_blank" rel="noopener" class="btn-accent" style="text-decoration:none;border-color:#a78bfa;color:#a78bfa">🔗 ${t('buy_llm')}</a>
-  </div></div>`;
   // --- data source + timeout config ---
-  const secretKeys=['tushare_token','tickflow_api_key'];
+  const secretKeys=['tradingview_session_id','tradingview_session_id_sign'];
   const timeoutKeys=['stream_chunk_timeout_seconds','tool_timeout_seconds'];
   const editableKeys=[...secretKeys,...timeoutKeys];
   html+=`<div class="card fade-in" style="margin-top:12px;animation-delay:.1s"><div class="card-title">${t('ds_config')}</div><div style="font-size:11px;color:var(--text-dim);margin-bottom:10px">${t('timeout_hint')}</div>`;
   const keys=Object.entries(cfg).filter(([k])=>k!=='models'&&k!=='default'&&k!=='fallback'&&k!=='light'&&k!=='email'&&k!=='password'&&k!=='theme');
-  // Ensure timeout keys always appear even if somehow missing from API payload.
-  timeoutKeys.forEach(k=>{if(!keys.some(([kk])=>kk===k))keys.push([k,cfg[k]??''])});
+  // Ensure timeout & TradingView keys always appear even if not yet set.
+  [...secretKeys,...timeoutKeys].forEach(k=>{if(!keys.some(([kk])=>kk===k))keys.push([k,cfg[k]??''])});
   if(keys.length){keys.forEach(([k,v])=>{
     const isMasked=String(v||'').includes('****');const canEdit=editableKeys.includes(k);
-    html+=`<div class="cfg-row"><span class="cfg-key">${k}</span><span class="cfg-val${isMasked?' masked':''}" id="ds-val-${k}">${v===0||v?v:`<span style="color:var(--text-dim)">${t('not_set')}</span>`}</span>`;
-    if(canEdit)html+=`<button class="btn-edit" onclick="_editDsKey('${k}')">${t('edit')}</button>`;
+    const safeKey=escHtml(k);const safeVal=v===0||v?escHtml(v):`<span style="color:var(--text-dim)">${t('not_set')}</span>`;
+    html+=`<div class="cfg-row"><span class="cfg-key">${safeKey}</span><span class="cfg-val${isMasked?' masked':''}" id="ds-val-${safeKey}">${safeVal}</span>`;
+    if(canEdit)html+=`<button class="btn-edit" onclick="_editDsKey(${escJsArg(k)})">${t('edit')}</button>`;
     html+=`</div>`})}
   else{html+=`<div class="empty">${t('no_config')}</div>`}
   html+='</div>';
@@ -367,11 +364,11 @@ async function renderOverview(c){
   if(models.length){
     html+=`<table class="tbl"><thead><tr><th>${t('th_id')}</th><th>${t('th_provider')}</th><th>${t('th_model')}</th><th>${t('th_apikey')}</th><th>${t('th_baseurl')}</th><th>${t('th_actions')}</th></tr></thead><tbody>`;
     models.forEach(m=>{const isDef=m.id===defId;const isFb=m.id===fbId;
-      html+=`<tr><td>${escHtml(m.id)}${isDef?' <span class="pill pill-green">DEFAULT</span>':''}${isFb?' <span class="pill pill-yellow">FALLBACK</span>':''}</td><td>${escHtml(m.provider_name||'')}</td><td>${escHtml(m.model||'')}</td><td class="cfg-val masked">${m.api_key||''}</td><td>${escHtml(m.base_url||'(default)')}</td><td style="white-space:nowrap">`;
-      html+=`<button class="btn-edit" onclick="_editModel('${escHtml(m.id)}')">${t('edit')}</button>`;
-      if(!isDef)html+=`<button class="btn-default" onclick="_setDefault('${escHtml(m.id)}')">${t('set_default')}</button>`;
-      if(!isFb&&!isDef)html+=`<button class="btn-fallback" onclick="_setFallback('${escHtml(m.id)}')">⚡Fallback</button>`;
-      html+=`<button class="btn-del" onclick="_delModel('${escHtml(m.id)}')">${t('del')}</button></td></tr>`});
+      html+=`<tr><td>${escHtml(m.id)}${isDef?' <span class="pill pill-green">DEFAULT</span>':''}${isFb?' <span class="pill pill-yellow">FALLBACK</span>':''}</td><td>${escHtml(m.provider_name||'')}</td><td>${escHtml(m.model||'')}</td><td class="cfg-val masked">${escHtml(m.api_key||'')}</td><td>${escHtml(m.base_url||'(default)')}</td><td style="white-space:nowrap">`;
+      html+=`<button class="btn-edit" onclick="_editModel(${escJsArg(m.id)})">${t('edit')}</button>`;
+      if(!isDef)html+=`<button class="btn-default" onclick="_setDefault(${escJsArg(m.id)})">${t('set_default')}</button>`;
+      if(!isFb&&!isDef)html+=`<button class="btn-fallback" onclick="_setFallback(${escJsArg(m.id)})">⚡Fallback</button>`;
+      html+=`<button class="btn-del" onclick="_delModel(${escJsArg(m.id)})">${t('del')}</button></td></tr>`});
     html+='</tbody></table>'}else{html+=`<div class="empty">${t('no_models')}</div>`}
   html+=`<div id="model-form-slot"></div></div>`;
   // --- recent recs ---
@@ -382,26 +379,26 @@ async function renderOverview(c){
 function renderRecTable(recs,showDel){
   if(!recs.length)return `<div class="empty">${t('no_data')}</div>`;
   return `<table class="tbl"><thead><tr><th>${t('th_code')}</th><th>${t('th_name')}</th><th>${t('th_camp')}</th><th>${t('th_date')}</th><th>${t('th_init_price')}</th><th>${t('th_cur_price')}</th><th>${t('th_ai')}</th>${showDel?'<th></th>':''}</tr></thead><tbody>${recs.map(r=>{
-    const code=String(r.code||'').padStart(6,'0');
+    const code=String(r.code||'').trim();
     const ai=r.is_ai_recommended?'<span class="pill pill-blue">AI</span>':'<span class="pill pill-dim">Manual</span>';
-    return `<tr><td>${code}</td><td>${r.name||''}</td><td>${r.camp||''}</td><td>${localTime(r.recommend_date)}</td><td>${(r.initial_price||0).toFixed(2)}</td><td>${(r.current_price||0).toFixed(2)}</td><td>${ai}</td>${showDel?`<td><button class="btn-del" onclick="delRec('${code}')">${t('del')}</button></td>`:''}</tr>`}).join('')}</tbody></table>`}
+    return `<tr><td>${escHtml(code)}</td><td>${escHtml(r.name||'')}</td><td>${escHtml(r.camp||'')}</td><td>${escHtml(localTime(r.recommend_date))}</td><td>${Number(r.initial_price||0).toFixed(2)}</td><td>${Number(r.current_price||0).toFixed(2)}</td><td>${ai}</td>${showDel?`<td><button class="btn-del" onclick="delRec(${escJsArg(code)})">${t('del')}</button></td>`:''}</tr>`}).join('')}</tbody></table>`}
 
 // ═══ Recommendations ═══
 async function renderRecommendations(c){
   const recs=await API('/api/recommendations');
   if(!Array.isArray(recs)||!recs.length){c.innerHTML=`<div class="empty">${t('no_recs')}</div>`;return}
   c.innerHTML=`<div class="tbl-wrap fade-in">${renderRecTable(recs,true)}</div>`}
-window.delRec=async function(code){if(!confirm(t('confirm_del_rec')+code+'?'))return;await fetch('/api/recommendations/'+code,{method:'DELETE'});loadPage('recommendations')};
+window.delRec=async function(code){if(!confirm(t('confirm_del_rec')+code+'?'))return;await fetch('/api/recommendations/'+encodeURIComponent(code),{method:'DELETE'});loadPage('recommendations')};
 
 // ═══ Signals ═══
 async function renderSignals(c){
   const sigs=await API('/api/signals');
   if(!Array.isArray(sigs)||!sigs.length){c.innerHTML=`<div class="empty">${t('no_signals')}</div>`;return}
-  const statusPill=s=>{const m={pending:'pill-amber',survived:'pill-blue',confirmed:'pill-green',expired:'pill-red',rejected:'pill-red'};return `<span class="pill ${m[s]||'pill-dim'}">${s}</span>`};
+  const statusPill=s=>{const m={pending:'pill-amber',survived:'pill-blue',confirmed:'pill-green',expired:'pill-red',rejected:'pill-red'};return `<span class="pill ${m[s]||'pill-dim'}">${escHtml(s)}</span>`};
   c.innerHTML=`<div class="tbl-wrap fade-in"><table class="tbl"><thead><tr><th>${t('th_code')}</th><th>${t('th_name')}</th><th>${t('th_type')}</th><th>${t('th_status')}</th><th>${t('th_date')}</th><th>${t('th_score')}</th><th>${t('th_days')}</th><th>${t('th_regime')}</th><th>${t('th_industry')}</th><th></th></tr></thead><tbody>${sigs.map(s=>{
-    const code=String(s.code||'').padStart(6,'0');
-    return `<tr><td>${code}</td><td>${s.name||''}</td><td>${s.signal_type||''}</td><td>${statusPill(s.status||'')}</td><td>${localTime(s.signal_date)}</td><td>${(s.signal_score||0).toFixed(2)}</td><td>${s.days_elapsed||0}</td><td>${s.regime||''}</td><td>${s.industry||''}</td><td><button class="btn-del" onclick="delSig('${code}')">${t('del')}</button></td></tr>`}).join('')}</tbody></table></div>`}
-window.delSig=async function(code){if(!confirm(t('confirm_del_sig')+code+'?'))return;await fetch('/api/signals/'+code,{method:'DELETE'});loadPage('signals')};
+    const code=String(s.code||'').trim();
+    return `<tr><td>${escHtml(code)}</td><td>${escHtml(s.name||'')}</td><td>${escHtml(s.signal_type||'')}</td><td>${statusPill(s.status||'')}</td><td>${escHtml(localTime(s.signal_date))}</td><td>${Number(s.signal_score||0).toFixed(2)}</td><td>${Number(s.days_elapsed||0)}</td><td>${escHtml(s.regime||'')}</td><td>${escHtml(s.industry||'')}</td><td><button class="btn-del" onclick="delSig(${escJsArg(code)})">${t('del')}</button></td></tr>`}).join('')}</tbody></table></div>`}
+window.delSig=async function(code){if(!confirm(t('confirm_del_sig')+code+'?'))return;await fetch('/api/signals/'+encodeURIComponent(code),{method:'DELETE'});loadPage('signals')};
 
 // ═══ Portfolio ═══
 async function renderPortfolio(c){
@@ -410,38 +407,40 @@ async function renderPortfolio(c){
   const pos=port.positions||[];
   c.innerHTML=`
     <div class="grid fade-in">
-      <div class="card"><div class="card-title">${t('portfolio_id')}</div><div style="font-size:14px;color:var(--text)">${port.portfolio_id}</div></div>
-      <div class="card"><div class="card-title">${t('free_cash')}</div><div class="card-value">&yen;${(port.free_cash||0).toLocaleString('zh-CN',{minimumFractionDigits:2})}</div></div>
+      <div class="card"><div class="card-title">${t('portfolio_id')}</div><div style="font-size:14px;color:var(--text)">${escHtml(port.portfolio_id)}</div></div>
+      <div class="card"><div class="card-title">${t('free_cash')}</div><div class="card-value">$${Number(port.free_cash||0).toLocaleString('en-US',{minimumFractionDigits:2})}</div></div>
       <div class="card"><div class="card-title">${t('positions')}</div><div class="card-value">${pos.length}</div></div>
     </div>
     <div class="tbl-wrap fade-in" style="animation-delay:.1s"><table class="tbl"><thead><tr><th>${t('th_code')}</th><th>${t('th_name')}</th><th>${t('th_shares')}</th><th>${t('th_cost')}</th><th>${t('th_stop_loss')}</th></tr></thead><tbody>${pos.map(p=>{
-      const code=String(p.code||'').padStart(6,'0');const sl=p.stop_loss!=null?p.stop_loss.toFixed(2):'-';
-      return `<tr><td>${code}</td><td>${p.name||''}</td><td>${p.shares||0}</td><td>${(p.cost_price||0).toFixed(3)}</td><td>${sl}</td></tr>`}).join('')}</tbody></table></div>`}
+      const code=String(p.code||'').trim();const sl=p.stop_loss!=null?Number(p.stop_loss).toFixed(2):'-';
+      return `<tr><td>${escHtml(code)}</td><td>${escHtml(p.name||'')}</td><td>${Number(p.shares||0)}</td><td>${Number(p.cost_price||0).toFixed(3)}</td><td>${sl}</td></tr>`}).join('')}</tbody></table></div>`}
 
 // ═══ Memory ═══
 async function renderMemory(c){
   const mems=await API('/api/memory');
   if(!Array.isArray(mems)||!mems.length){c.innerHTML=`<div class="empty">${t('no_memory')}</div>`;return}
-  const typePill=tp=>{const m={session:'pill-blue',fact:'pill-blue',preference:'pill-amber'};return `<span class="pill ${m[tp]||'pill-dim'}">${tp}</span>`};
+  const typePill=tp=>{const m={session:'pill-blue',fact:'pill-blue',preference:'pill-amber'};return `<span class="pill ${m[tp]||'pill-dim'}">${escHtml(tp)}</span>`};
   c.innerHTML=`<div class="tbl-wrap fade-in">${mems.map(m=>`
     <div class="mem-item"><div style="flex:1">
-      <div style="margin-bottom:4px">${typePill(m.memory_type)} ${m.codes?`<span style="color:var(--text-dim);font-size:10px;margin-left:8px">${m.codes}</span>`:''}</div>
+      <div style="margin-bottom:4px">${typePill(m.memory_type)} ${m.codes?`<span style="color:var(--text-dim);font-size:10px;margin-left:8px">${escHtml(m.codes)}</span>`:''}</div>
       <div class="mem-content">${escHtml(m.content)}</div>
-      <div class="mem-meta">#${m.id} · ${localTime(m.created_at)}</div>
-    </div><button class="btn-del" onclick="delMemory(${m.id})">${t('del')}</button></div>`).join('')}</div>`}
-window.delMemory=async function(id){if(!confirm(t('confirm_del')+id+'?'))return;await fetch('/api/memory/'+id,{method:'DELETE'});loadPage('memory')};
+      <div class="mem-meta">#${Number(m.id)||0} · ${escHtml(localTime(m.created_at))}</div>
+    </div><button class="btn-del" onclick="delMemory(${Number(m.id)||0})">${t('del')}</button></div>`).join('')}</div>`}
+window.delMemory=async function(id){if(!confirm(t('confirm_del')+id+'?'))return;await fetch('/api/memory/'+encodeURIComponent(String(id)),{method:'DELETE'});loadPage('memory')};
 
 // ═══ Config ═══
 let _editingModel=null;
-const _defaultModels={gemini:'gemini-2.5-flash',openai:'gpt-4o',claude:'claude-sonnet-4-20250514'};
+const _defaultModels={gemini:'gemini-2.5-flash',muse:'muse-spark-1.3',openai:'gpt-4o',deepseek:'deepseek-v4-flash',claude:'claude-sonnet-4-20250514'};
 
 function _modelForm(m,isNew){
   const id=m?.id||'';const prov=m?.provider_name||'gemini';const model=m?.model||'';const url=m?.base_url||'';
   return `<div class="model-form" id="model-form">
-    <div class="form-row"><span class="form-label">${t('model_alias')}</span><input class="form-input" id="mf-id" value="${escHtml(id)}" ${isNew?'':'readonly style="opacity:.6;cursor:not-allowed"'} placeholder="e.g. gemini, longcat"></div>
+    <div class="form-row"><span class="form-label">${t('model_alias')}</span><input class="form-input" id="mf-id" value="${escHtml(id)}" ${isNew?'':'readonly style="opacity:.6;cursor:not-allowed"'} placeholder="e.g. gemini, muse"></div>
     <div class="form-row"><span class="form-label">${t('provider')}</span><select class="form-select" id="mf-provider">
       <option value="gemini" ${prov==='gemini'?'selected':''}>Gemini (Google)</option>
+      <option value="muse" ${prov==='muse'?'selected':''}>Meta Muse (api.meta.ai)</option>
       <option value="openai" ${prov==='openai'?'selected':''}>OpenAI / Compatible</option>
+      <option value="deepseek" ${prov==='deepseek'?'selected':''}>DeepSeek</option>
       <option value="claude" ${prov==='claude'?'selected':''}>Claude (Anthropic)</option>
     </select></div>
     <div class="form-row"><span class="form-label">${t('api_key_label')}</span><input class="form-input" id="mf-key" type="password" value="" placeholder="${isNew?'':'(unchanged) enter new key to update'}"></div>
@@ -478,8 +477,8 @@ window._editDsKey=function(key){
   const cur=valEl.textContent.includes('****')?'':valEl.textContent.trim();
   const inputType=isTimeout?'number':'password';
   const attrs=isTimeout?' min="1" step="1"':'';
-  valEl.innerHTML=`<input class="form-input" id="ds-input-${key}" type="${inputType}" value="${escHtml(cur)}" style="width:200px;display:inline-block" placeholder="${isTimeout?'seconds':'enter new value'}"${attrs}><button class="btn-accent" style="margin-left:8px" onclick="_saveDsKey('${key}')">${t('save')}</button><button class="btn-del" style="margin-left:4px" onclick="loadPage('overview')">${t('cancel')}</button>`;
-  $(`#ds-input-${key}`).focus()};
+  valEl.innerHTML=`<input class="form-input" id="ds-input-${escHtml(key)}" type="${inputType}" value="${escHtml(cur)}" style="width:200px;display:inline-block" placeholder="${isTimeout?'seconds':'enter new value'}"${attrs}><button class="btn-accent" style="margin-left:8px" onclick="_saveDsKey(${escJsArg(key)})">${t('save')}</button><button class="btn-del" style="margin-left:4px" onclick="loadPage('overview')">${t('cancel')}</button>`;
+  $(`#ds-input-${key}`)?.focus()};
 window._saveDsKey=async function(key){
   const v=$(`#ds-input-${key}`).value.trim();if(!v)return;
   const resp=await fetch('/api/config/'+encodeURIComponent(key),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:v})});
@@ -494,7 +493,7 @@ async function renderSync(c){
   c.innerHTML=`<div class="card fade-in"><div class="card-title">${t('sync_title')}</div>${sync.map(s=>{
     let cls='none',label=t('never_synced');
     if(s.last_synced_at){const age=(now-new Date(s.last_synced_at+'Z').getTime())/3600000;cls=age<8?'ok':'stale';label=localTime(s.last_synced_at)}
-    return `<div class="sync-row"><div class="sync-dot ${cls}"></div><div style="flex:1;font-weight:600">${s.table}</div><div style="color:var(--text2)">${s.row_count||0} ${t('rows')}</div><div style="color:var(--text-dim);font-size:11px;width:180px;text-align:right">${label}</div></div>`}).join('')}</div>`}
+    return `<div class="sync-row"><div class="sync-dot ${cls}"></div><div style="flex:1;font-weight:600">${escHtml(s.table)}</div><div style="color:var(--text2)">${Number(s.row_count||0)} ${t('rows')}</div><div style="color:var(--text-dim);font-size:11px;width:180px;text-align:right">${escHtml(label)}</div></div>`}).join('')}</div>`}
 
 // ═══ Background Tasks ═══
 let _bgTaskId=null;
@@ -502,9 +501,9 @@ async function renderBgTasks(c){
   if(_bgTaskId)return renderBgTaskDetail(c,_bgTaskId);
   const rows=await API('/api/background-tasks');
   if(!Array.isArray(rows)||!rows.length){c.innerHTML=`<div class="empty">${t('no_bg_tasks')}</div>`;return}
-  const statusPill=s=>`<span class="pill ${s==='completed'?'pill-green':(s==='failed'?'pill-red':'pill-amber')}">${s||''}</span>`;
+  const statusPill=s=>`<span class="pill ${s==='completed'?'pill-green':(s==='failed'?'pill-red':'pill-amber')}">${escHtml(s||'')}</span>`;
   c.innerHTML=`<div class="tbl-wrap fade-in"><table class="tbl"><thead><tr><th>${t('th_task')}</th><th>${t('th_tool')}</th><th>${t('th_status')}</th><th>${t('bg_session')}</th><th>${t('th_created')}</th><th>${t('th_summary')}</th><th></th></tr></thead><tbody>${rows.map(r=>`
-    <tr><td style="color:var(--accent);cursor:pointer" onclick="viewBgTask('${escHtml(r.task_id)}')">${escHtml(r.task_id)}</td><td>${escHtml(r.tool_name)}</td><td>${statusPill(r.status)}</td><td>${escHtml(r.session_id||'')}</td><td>${localTime(r.created_at)}</td><td style="max-width:420px;overflow:hidden;text-overflow:ellipsis">${escHtml(r.summary||'')}</td><td><span style="cursor:pointer;color:var(--accent)" onclick="viewBgTask('${escHtml(r.task_id)}')">${t('view_result')}</span></td></tr>`).join('')}</tbody></table></div>`}
+    <tr><td style="color:var(--accent);cursor:pointer" onclick="viewBgTask(${escJsArg(r.task_id)})">${escHtml(r.task_id)}</td><td>${escHtml(r.tool_name)}</td><td>${statusPill(r.status)}</td><td>${escHtml(r.session_id||'')}</td><td>${escHtml(localTime(r.created_at))}</td><td style="max-width:420px;overflow:hidden;text-overflow:ellipsis">${escHtml(r.summary||'')}</td><td><span style="cursor:pointer;color:var(--accent)" onclick="viewBgTask(${escJsArg(r.task_id)})">${t('view_result')}</span></td></tr>`).join('')}</tbody></table></div>`}
 window.viewBgTask=function(taskId){_bgTaskId=taskId;loadPage('bgtasks')};
 window.backToBgTasks=function(){_bgTaskId=null;loadPage('bgtasks')};
 async function renderBgTaskDetail(c,taskId){

@@ -1,43 +1,15 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router'
-import { useCallback, useEffect, useState } from 'react'
-import { LogOut, Moon, Home, Github, Sun, Languages, PanelLeftClose, PanelLeftOpen, type LucideIcon } from 'lucide-react'
+import { useCallback, useState } from 'react'
+import { LogOut, Moon, Sun, Languages, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { APP_NAV_GROUPS } from '@/lib/app-nav'
-import { supabase } from '@/lib/supabase'
+import { isSelfHostWeb, supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { MarketBar } from '@/components/market-bar'
-import { usePreferences, type Locale, type TranslationKey } from '@/lib/preferences'
-import { trackRouteActivity } from '@/lib/activity'
-import { installPlanetMemberClarity } from '@/lib/product-analytics'
-import { usePlanetMembership } from '@/lib/planet-membership-gate'
+import { usePreferences, type Locale } from '@/lib/preferences'
 import { useSupabaseAuth } from '@/lib/auth-session'
 
 const navGroups = APP_NAV_GROUPS
-
-const externalLinks = [
-  { href: 'https://youngcan-wang.github.io/wyckoff-homepage/', icon: Home, labelKey: 'external.home' },
-] satisfies { href: string; icon: LucideIcon; labelKey: TranslationKey }[]
-
-const GITHUB_REPO = 'YoungCan-Wang/WyckoffTradingAgent'
 const APP_SIDEBAR_STORAGE_KEY = 'wyckoff:app-sidebar-collapsed-v1'
-
-function GitHubStarBadge({ repo }: { repo: string }) {
-  return (
-    <a
-      href={`https://github.com/${repo}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="mb-3 flex w-full items-center justify-between rounded-xl border border-border bg-muted/20 px-3 py-2 text-xs transition-all hover:bg-muted/50 hover:border-primary/30 group"
-    >
-      <div className="flex items-center gap-2 text-muted-foreground group-hover:text-foreground transition-colors">
-        <Github size={15} className="group-hover:scale-110 transition-transform duration-200" />
-        <span className="font-semibold truncate">GitHub Repo</span>
-      </div>
-      <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-all duration-200">
-        Star
-      </span>
-    </a>
-  )
-}
 
 function PreferenceControls({ collapsed = false }: { collapsed?: boolean }) {
   const controls = usePreferenceControlState()
@@ -124,27 +96,16 @@ function CollapsedSidebarFooter({ signedIn, onAccountAction }: { signedIn: boole
   return (
     <div className="border-t border-border p-2">
       <PreferenceControls collapsed />
-      {externalLinks.map(({ href, icon: Icon, labelKey }) => (
-        <a
-          key={href}
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={t(labelKey)}
-          aria-label={t(labelKey)}
-          className="mb-2 flex h-9 w-full items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      {!isSelfHostWeb && (
+        <button
+          onClick={onAccountAction}
+          title={accountLabel}
+          aria-label={accountLabel}
+          className="flex h-9 w-full items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
-          <Icon size={16} />
-        </a>
-      ))}
-      <button
-        onClick={onAccountAction}
-        title={accountLabel}
-        aria-label={accountLabel}
-        className="flex h-9 w-full items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      >
-        <LogOut size={16} />
-      </button>
+          <LogOut size={16} />
+        </button>
+      )}
     </div>
   )
 }
@@ -155,29 +116,16 @@ function ExpandedSidebarFooter({ email, signedIn, onAccountAction }: { email: st
   return (
     <div className="border-t border-border p-3">
       <PreferenceControls />
-      {externalLinks.map(({ href, icon: Icon, labelKey }) => (
-        <a
-          key={href}
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mb-2 flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <Icon size={14} />
-          {t(labelKey)}
-        </a>
-      ))}
-      <div className="px-3">
-        <GitHubStarBadge repo={GITHUB_REPO} />
-      </div>
       {email && <div className="mb-2 truncate px-3 text-[11px] text-muted-foreground">{email}</div>}
-      <button
-        onClick={onAccountAction}
-        className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      >
-        <LogOut size={15} />
-        {accountLabel}
-      </button>
+      {!isSelfHostWeb && (
+        <button
+          onClick={onAccountAction}
+          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <LogOut size={15} />
+          {accountLabel}
+        </button>
+      )}
     </div>
   )
 }
@@ -188,8 +136,6 @@ export function AppLayout() {
   const user = useAuthStore((s) => s.user)
   const handleLogout = useLogoutHandler()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readBooleanStorage(APP_SIDEBAR_STORAGE_KEY, false))
-  useRouteActivity(user?.id, location)
-  usePlanetMemberClarity(user?.id)
   const hideMarketBar = location.pathname === '/chat'
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((value) => {
@@ -341,21 +287,7 @@ function _navActive(pathname: string, hash: string, to: string) {
 function useLogoutHandler() {
   const navigate = useNavigate()
   return async () => {
-    await supabase.auth.signOut()
+    if (!isSelfHostWeb) await supabase.auth.signOut()
     navigate('/login', { replace: true })
   }
-}
-
-function useRouteActivity(userId: string | undefined, location: ReturnType<typeof useLocation>) {
-  const route = `${location.pathname}${location.search}${location.hash}`
-  useEffect(() => {
-    if (userId) trackRouteActivity(userId, route)
-  }, [route, userId])
-}
-
-function usePlanetMemberClarity(userId: string | undefined) {
-  const membership = usePlanetMembership(userId)
-  useEffect(() => {
-    if (userId && membership.data?.isActive === true) installPlanetMemberClarity(userId)
-  }, [userId, membership.data?.isActive])
 }

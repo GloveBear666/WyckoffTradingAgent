@@ -1,12 +1,16 @@
 import { supabase } from './supabase'
 import {
   DEEPSEEK_CONTEXT_WINDOW,
+  MUSE_CONTEXT_WINDOW,
   PROVIDER_BASE_URLS,
   PROVIDER_DEFAULT_MODELS,
   resolveOfficialDeepSeekModel,
   type DeepSeekReasoningLevel,
+  type MuseReasoningLevel,
   type Provider,
 } from '@wyckoff/shared'
+import { apiUrl } from './api-url'
+import { isSelfHostWeb } from './supabase'
 
 export interface LLMConfig {
   provider?: string
@@ -14,10 +18,10 @@ export interface LLMConfig {
   model: string
   base_url: string
   protocol?: 'openai' | 'anthropic'
-  reasoning_level?: DeepSeekReasoningLevel
+  reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel
 }
 
-const RETIRED_PROVIDERS = new Set(['zhipu', 'minimax', 'qwen', 'volcengine'])
+const RETIRED_PROVIDERS = new Set(['1route', 'zhipu', 'minimax', 'qwen', 'volcengine'])
 const ALLOWED_URL_RE = /^https?:\/\//i
 const UNKNOWN_MODEL_CONTEXT_WINDOW = 64_000
 const COMPACT_RESERVE_RATIO = 0.25
@@ -43,6 +47,9 @@ type UserSettingsRow = {
   gemini_api_key?: string | null
   gemini_model?: string | null
   gemini_base_url?: string | null
+  muse_api_key?: string | null
+  muse_model?: string | null
+  muse_base_url?: string | null
   openai_api_key?: string | null
   openai_model?: string | null
   openai_base_url?: string | null
@@ -56,14 +63,15 @@ type UserSettingsRow = {
 }
 
 const MODEL_CONTEXT_WINDOWS: [string, number][] = [
+  ['muse-', MUSE_CONTEXT_WINDOW],
   ['deepseek-v4', DEEPSEEK_CONTEXT_WINDOW],
   ['deepseek', 64_000],
   ['gpt-4o', 128_000],
   ['gpt-4', 128_000],
   ['gpt-3.5', 16_000],
-  ['gemini-3', 128_000],
+  ['gemini-3', 1_000_000],
   ['gemini-2', 1_000_000],
-  ['gemini', 128_000],
+  ['gemini', 1_000_000],
   ['claude-opus', 200_000],
   ['claude-sonnet', 200_000],
   ['claude', 200_000],
@@ -229,22 +237,29 @@ export async function loadLLMConfig(userId: string): Promise<LLMConfig | null> {
 }
 
 export async function loadLLMConfigCandidates(userId: string): Promise<LLMConfig[]> {
-  const { data } = await supabase
-    .from('user_settings')
-    .select('chat_provider, gemini_api_key, gemini_model, gemini_base_url, openai_api_key, openai_model, openai_base_url, deepseek_api_key, deepseek_model, deepseek_base_url, anthropic_api_key, anthropic_model, anthropic_base_url, custom_providers')
-    .eq('user_id', userId)
-    .single()
+  let settings: UserSettingsRow | null = null
+  if (isSelfHostWeb) {
+    const resp = await fetch(apiUrl('/api/settings')).catch(() => null)
+    if (resp?.ok) settings = (await resp.json().catch(() => null)) as UserSettingsRow | null
+  } else {
+    const { data } = await supabase
+      .from('user_settings')
+      .select('chat_provider, gemini_api_key, gemini_model, gemini_base_url, muse_api_key, muse_model, muse_base_url, openai_api_key, openai_model, openai_base_url, deepseek_api_key, deepseek_model, deepseek_base_url, anthropic_api_key, anthropic_model, anthropic_base_url, custom_providers')
+      .eq('user_id', userId)
+      .single()
+    settings = (data as UserSettingsRow | null) ?? null
+  }
 
-  if (!data) return []
+  if (!settings) return []
 
-  const settings = data as UserSettingsRow
-  const activeProvider = settings.chat_provider || '1route'
+  const activeProvider = settings.chat_provider || 'gemini'
   const custom = parseCustomProviders(settings.custom_providers)
   const providers = Array.from(new Set([
     activeProvider,
+    'gemini',
+    'muse',
     'openai',
     'deepseek',
-    'gemini',
     'anthropic',
     ...Object.keys(custom),
   ]))
@@ -255,8 +270,9 @@ export async function loadLLMConfigCandidates(userId: string): Promise<LLMConfig
 }
 
 const BUILTIN_PROVIDER_OVERRIDES: Record<string, Partial<LLMConfig>> = {
-  gemini: { base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', protocol: 'openai' },
-  anthropic: { base_url: 'https://api.anthropic.com', protocol: 'anthropic' },
+  gemini: { base_url: PROVIDER_BASE_URLS.gemini, protocol: 'openai' },
+  muse: { base_url: PROVIDER_BASE_URLS.muse, protocol: 'openai' },
+  anthropic: { base_url: PROVIDER_BASE_URLS.anthropic, protocol: 'anthropic' },
 }
 
 function buildProviderConfig(provider: string, data: UserSettingsRow): LLMConfig {

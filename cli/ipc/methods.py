@@ -1401,10 +1401,9 @@ def chat_reset(_params: dict[str, Any]) -> Iterator[Event]:
     yield _ok(reset=True, session_id=session.session_id)
 
 
-# 云端信箱 API（配对 / 设备 / WS）。本地可用 WYCKOFF_API_BASE 指到 wrangler dev。
-REMOTE_API_BASE = os.environ.get("WYCKOFF_API_BASE", "https://wyckoff-api.yongkai-wang.workers.dev")
-# 手机扫码打开的是 Pages 上的 /m，不是 Worker：Worker 对 /m 返回 JSON 404。
-REMOTE_WEB_BASE = os.environ.get("WYCKOFF_WEB_BASE", "https://wyckoff-analysis.pages.dev")
+# 自建信箱 API（配对 / 设备 / WS）。默认指向本地自建 Web 服务。
+REMOTE_API_BASE = os.environ.get("WYCKOFF_API_BASE", "http://127.0.0.1:8787")
+REMOTE_WEB_BASE = os.environ.get("WYCKOFF_WEB_BASE", REMOTE_API_BASE)
 
 
 def _teardown_remote_on_identity_change() -> None:

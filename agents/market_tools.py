@@ -10,59 +10,47 @@ from utils.safe import safe_float
 logger = logging.getLogger(__name__)
 
 MARKET_OVERVIEW_INDICES = {
-    "000001.SH": "上证指数",
-    "399001.SZ": "深证成指",
-    "399006.SZ": "创业板指",
-    "000016.SH": "上证50",
-    "000905.SH": "中证500",
+    "AMEX:SPY": "S&P 500 (SPY)",
+    "NASDAQ:QQQ": "Nasdaq 100 (QQQ)",
+    "AMEX:IWM": "Russell 2000 (IWM)",
+    "TVC:VIX": "CBOE VIX",
+    "BINANCE:BTCUSDT": "Bitcoin (BTC/USDT)",
+    "BINANCE:ETHUSDT": "Ethereum (ETH/USDT)",
 }
 MARKET_HISTORY_INDEXES = {
-    "sse": ("000001.SH", "上证指数"),
-    "csi300": ("000300.SH", "沪深300"),
-    "szse": ("399001.SZ", "深证成指"),
-    "chinext": ("399006.SZ", "创业板指"),
-    "sse50": ("000016.SH", "上证50"),
-    "csi500": ("000905.SH", "中证500"),
+    "spy": ("AMEX:SPY", "S&P 500 (SPY)"),
+    "spx": ("SP:SPX", "S&P 500 Index"),
+    "qqq": ("NASDAQ:QQQ", "Nasdaq 100 (QQQ)"),
+    "iwm": ("AMEX:IWM", "Russell 2000 (IWM)"),
+    "vix": ("TVC:VIX", "CBOE VIX"),
+    "btc": ("BINANCE:BTCUSDT", "Bitcoin (BTC/USDT)"),
+    "eth": ("BINANCE:ETHUSDT", "Ethereum (ETH/USDT)"),
 }
 MARKET_HISTORY_ALIASES = {
-    "sh": "sse",
-    "上证": "sse",
-    "上证指数": "sse",
-    "沪指": "sse",
-    "沪深300": "csi300",
-    "300": "csi300",
-    "sz": "szse",
-    "深证": "szse",
-    "深成指": "szse",
-    "深证成指": "szse",
-    "创业板": "chinext",
-    "创业板指": "chinext",
-    "上证50": "sse50",
-    "中证500": "csi500",
+    "sp500": "spy",
+    "标普": "spy",
+    "标普500": "spy",
+    "纳指": "qqq",
+    "纳斯达克": "qqq",
+    "ndx": "qqq",
+    "罗素": "iwm",
+    "罗素2000": "iwm",
+    "恐慌指数": "vix",
+    "比特币": "btc",
+    "btcusdt": "btc",
+    "以太坊": "eth",
+    "ethusdt": "eth",
 }
 
 
 def get_market_overview(
     trade_date: str = "", include_breadth: bool = False, tool_context: ToolContext | None = None
 ) -> dict:
+    _ = (trade_date, include_breadth, tool_context)
     try:
-        errors: list[str] = []
-        requested = _normalize_trade_date(trade_date)
-        tushare_result = _fetch_tushare_overview(tool_context, errors, requested, include_breadth or bool(requested))
-        if tushare_result:
-            return tushare_result
-        if requested:
-            return {"error": "无法获取指定日期市场数据", "requested_date": requested, "details": "; ".join(errors)}
-        akshare_result = _fetch_akshare_overview(errors)
-        if akshare_result:
-            return {
-                "indices": akshare_result,
-                "source": "akshare",
-                "trade_date": "",
-                "freshness": "unknown",
-                "warning": "AkShare 实时截面不提供可验证交易日期，不得视为今日已确认数据",
-            }
-        return {"error": "无法获取大盘数据", "details": "; ".join(errors) if errors else "unknown"}
+        from integrations.data_source_tradingview import fetch_tv_market_overview
+
+        return fetch_tv_market_overview()
     except Exception as e:
         logger.exception("get_market_overview error")
         return {"error": str(e)}
@@ -273,19 +261,12 @@ def _finalize_market_history_frame(df, days: int):
 
 
 def fetch_market_history_frame(symbol: str, days: int, tool_context: ToolContext | None) -> tuple[Any, str, list[str]]:
-    errors: list[str] = []
-    api_key = get_credential(tool_context, "tickflow_api_key", "TICKFLOW_API_KEY")
-    if api_key:
-        try:
-            from integrations.tickflow_client import TickFlowClient
+    _ = tool_context
+    from integrations.index_data_source import fetch_index_hist
 
-            client = TickFlowClient(api_key=api_key)
-            return client.get_klines(symbol, period="1d", count=days, adjust="none"), "tickflow", errors
-        except Exception as e:
-            errors.append(f"tickflow: {e}")
-    else:
-        errors.append("tickflow: TICKFLOW_API_KEY 未配置")
-    return _fetch_market_history_fallback(symbol, days, tool_context, errors)
+    end = date.today()
+    start = end - timedelta(days=int(days * 2.4) + 30)
+    return fetch_index_hist(symbol, start, end), "tradingview", []
 
 
 def _fetch_market_history_fallback(

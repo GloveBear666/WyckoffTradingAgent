@@ -36,16 +36,8 @@ interface DailyActivityRow {
   first_seen_at?: string | null
 }
 
-let lastRouteKey = ''
-let lastRouteAt = 0
-
-export function trackRouteActivity(userId: string, route: string): void {
-  const key = `${userId}:${route}`
-  const now = Date.now()
-  if (lastRouteKey === key && now - lastRouteAt < 1500) return
-  lastRouteKey = key
-  lastRouteAt = now
-  void recordActivity({ userId, route, eventName: 'page_view', feature: featureForRoute(route) })
+export function trackRouteActivity(_userId: string, _route: string): void {
+  // Route telemetry disabled in self-hosted build.
 }
 
 export async function recordActivity(input: ActivityInput, deps: ActivityDeps = {}): Promise<ActivityResult> {

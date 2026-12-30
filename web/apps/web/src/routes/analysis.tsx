@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { Loader2, Play } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { loadLLMConfig, loadLLMConfigCandidates } from '@/lib/chat-agent'
 import { streamLLMResponseWithFallback, type LLMStreamStatus } from '@/lib/llm-stream'
@@ -14,7 +13,7 @@ import { StockSearchBox, matchesSelectedQuery, useStockSearch, type StockSearchC
 import { usePreferences } from '@/lib/preferences'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
 import { detectWyckoffAnnotations } from '@/lib/wyckoff-detect'
-import { TICKFLOW_PURCHASE, buildStockAnalysisContextPack, fetchValueSnapshotWithFetch, formatAnalysisContextPack, isCnSymbol, isSupportedKlineCode } from '@wyckoff/shared'
+import { buildStockAnalysisContextPack, fetchValueSnapshotWithFetch, formatAnalysisContextPack, isSupportedKlineCode } from '@wyckoff/shared'
 import type { AnalysisContextPack, KlineDataQuality, KlineRow, ValueSnapshot } from '@wyckoff/shared'
 import { fetchKlineWithQuality, getUserDataKeys } from '@/lib/kline'
 import { avg } from '@/lib/math'
@@ -122,9 +121,9 @@ function usePrerequisites(userId: string | undefined): Prerequisites {
     if (!userId) return
     setCheckingConfig(true)
     void Promise.all([loadLLMConfig(userId), getUserDataKeys(userId)])
-      .then(([config, dataKeys]) => {
+      .then(([config]) => {
         setHasModelConfig(Boolean(config?.api_key && config.model))
-        setHasDataKeys(Boolean(dataKeys.tickflow || dataKeys.tushare))
+        setHasDataKeys(true)
       })
       .finally(() => setCheckingConfig(false))
   }, [userId])
@@ -290,8 +289,7 @@ function SearchForm({
         </button>
       </div>
       <p className="text-xs text-muted-foreground">
-        {t('analysis.marketHint')}
-        <a href={TICKFLOW_PURCHASE} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{t('common.tickflowLink')}</a>
+        美股示例：AAPL / NVDA / NASDAQ:TSLA · 加密货币示例：BTCUSDT / ETHUSDT / BINANCE:SOLUSDT（数据源：TradingView）
       </p>
     </div>
   )
@@ -535,10 +533,8 @@ async function resolveAnalysisCode(rawInput: string, selected: StockSearchResult
   return isSupportedKlineCode(code) ? { code, stock } : null
 }
 
-async function fetchStockName(code: string): Promise<{ data: { name?: string } | null }> {
-  if (!isCnSymbol(code)) return { data: null }
-  const { data } = await supabase.from('recommendation_tracking').select('name').eq('code', parseInt(code, 10)).limit(1).single()
-  return { data }
+async function fetchStockName(_code: string): Promise<{ data: { name?: string } | null }> {
+  return { data: null }
 }
 
 function buildKlinePayload(data: KlineRow[], quality: KlineDataQuality, contextPack?: AnalysisContextPack): string {

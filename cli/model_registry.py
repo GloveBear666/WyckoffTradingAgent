@@ -10,6 +10,7 @@ from typing import Any
 from cli.model_catalog import catalog_context_window, looks_like_openrouter
 from cli.model_metadata import infer_context_window
 from core.deepseek import DEEPSEEK_OFFICIAL_ORIGIN, DEEPSEEK_REASONING_LEVELS, resolve_official_deepseek_model
+from core.muse import MUSE_REASONING_LEVELS
 
 
 @dataclass(frozen=True)
@@ -46,8 +47,10 @@ class _ModelPattern:
 
 
 _MODEL_PATTERNS: tuple[_ModelPattern, ...] = (
-    _ModelPattern(re.compile(r"gemini-2\.5|gemini-3", re.I), True, ("off", "low", "medium", "high")),
+    _ModelPattern(re.compile(r"gemini-3", re.I), True, ("minimal", "low", "medium", "high", "xhigh")),
+    _ModelPattern(re.compile(r"gemini-2\.5", re.I), True, ("off", "low", "medium", "high")),
     _ModelPattern(re.compile(r"gemini-2|gemini", re.I), False),
+    _ModelPattern(re.compile(r"muse-(?:spark|wonder|ember)|muse-", re.I), True, MUSE_REASONING_LEVELS),
     _ModelPattern(re.compile(r"claude-(?:opus|sonnet|haiku)", re.I), True, ("off", "low", "medium", "high")),
     _ModelPattern(
         re.compile(r"\bo[34](?:-|$)|gpt-5|reasoning", re.I), True, ("off", "minimal", "low", "medium", "high")

@@ -70,14 +70,14 @@ describe('proxyToWorker', () => {
     expect(await response.text()).toBe('data: hi\n\n')
   })
 
-  it('falls back to the Pages app when production Worker lacks shadow-ledger', async () => {
+  it('falls back to the Pages app when configured Worker lacks shadow-ledger', async () => {
     const fetchMock = vi.fn(async () => Response.json({ error: 'Not Found' }, { status: 404 }))
     const localFetch = vi.fn(async () => Response.json({ tier: 'showcase' }))
     vi.stubGlobal('fetch', fetchMock)
 
     const response = await handleWorkerProxyRequest(
       new Request('https://preview.wyckoff-analysis.pages.dev/api/shadow-ledger'),
-      undefined,
+      { WYCKOFF_API_ORIGIN: 'https://api.selfhost.local' },
       localFetch,
     )
 

@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 
 def market_regime() -> dict:
-    """A 股市况判定与动态阈值。get_market_overview 只给原始行情，不含这个判定。"""
+    """美股市况判定与动态阈值（SPY / IWM，TradingView 数据源）。"""
     try:
         from core.wyckoff_engine import FunnelConfig
         from integrations.data_source import fetch_index_hist
@@ -21,8 +21,8 @@ def market_regime() -> dict:
 
         end = date.today()
         start = end - timedelta(days=400)
-        bench_df = fetch_index_hist("000001", start, end)
-        smallcap_df = fetch_index_hist("399006", start, end)
+        bench_df = fetch_index_hist("AMEX:SPY", start, end)
+        smallcap_df = fetch_index_hist("AMEX:IWM", start, end)
         return analyze_benchmark_and_tune_cfg(bench_df, smallcap_df, FunnelConfig(), breadth=None)
     except Exception as e:
         logger.exception("market_regime error")
@@ -70,50 +70,39 @@ def wyckoff_diagnose(code: str) -> dict:
 
 
 def intraday_analysis(code: str, tool_context: ToolContext | None = None) -> dict:
-    """盘中多周期分析：VWAP 位置、5m/15m 趋势、量能分布、强度分。"""
+    """盘中多周期分析（美股 & 加密货币）：VWAP 位置、5m/15m 趋势、量能分布、强度分（TradingView）。"""
+    _ = tool_context
     try:
         from core.intraday_analysis import analyze_intraday
+        from integrations.data_source_tradingview import fetch_intraday_tradingview
 
-        client, error = _tickflow_client(tool_context)
-        if error:
-            return error
-        df_1m = client.get_intraday(code, period="1m", count=500)
+        df_1m = fetch_intraday_tradingview(code, period="1m", count=300)
         if df_1m is None or df_1m.empty:
-            return {"error": f"{code} 无法获取分钟线数据，可能非交易时段"}
-        df_5m = client.get_intraday(code, period="5m", count=100)
-        df_15m = client.get_intraday(code, period="15m", count=50)
-        return {"code": code, **analyze_intraday(df_1m, df_5m, df_15m).to_dict()}
+            return {"error": f"{code} 无法获取分钟线数据，请检查 TradingView 订阅配置或代码格式"}
+        df_5m = fetch_intraday_tradingview(code, period="5m", count=100)
+        df_15m = fetch_intraday_tradingview(code, period="15m", count=50)
+        return {"code": code, "source": "tradingview", **analyze_intraday(df_1m, df_5m, df_15m).to_dict()}
     except Exception as e:
         logger.exception("intraday_analysis error")
         return {"error": str(e)}
 
 
 def intraday_rescue_check(code: str, tool_context: ToolContext | None = None) -> dict:
-    """60m 结构救援评估：平台突破、VWAP 收复、趋势确立。"""
+    """60m 结构救援评估（美股 & 加密货币）：平台突破、VWAP 收复、趋势确立（TradingView）。"""
+    _ = tool_context
     try:
         from core.intraday_analysis import analyze_rescue_structure
+        from integrations.data_source_tradingview import fetch_intraday_tradingview
 
-        client, error = _tickflow_client(tool_context)
-        if error:
-            return error
-        df_60m = client.get_klines(code, period="60m", count=100)
+        df_60m = fetch_intraday_tradingview(code, period="60m", count=100)
         if df_60m is None or df_60m.empty:
-            return {"error": f"{code} 无法获取 60m 数据，可能非交易时段"}
+            return {"error": f"{code} 无法获取 60m 数据，请检查 TradingView 订阅配置或代码格式"}
         try:
-            df_30m = client.get_klines(code, period="30m", count=100)
+            df_30m = fetch_intraday_tradingview(code, period="30m", count=100)
         except Exception:
             logger.debug("30m klines unavailable for %s", code, exc_info=True)
             df_30m = None
-        return {"code": code, **analyze_rescue_structure(df_60m, df_30m).to_dict()}
+        return {"code": code, "source": "tradingview", **analyze_rescue_structure(df_60m, df_30m).to_dict()}
     except Exception as e:
         logger.exception("intraday_rescue_check error")
         return {"error": str(e)}
-
-
-def _tickflow_client(tool_context: ToolContext | None) -> tuple[Any, dict | None]:
-    from integrations.tickflow_client import TickFlowClient
-
-    api_key = get_credential(tool_context, "tickflow_api_key", "TICKFLOW_API_KEY")
-    if not api_key:
-        return None, {"error": "未配置 TICKFLOW_API_KEY，无法获取分钟线数据"}
-    return TickFlowClient(api_key=api_key), None

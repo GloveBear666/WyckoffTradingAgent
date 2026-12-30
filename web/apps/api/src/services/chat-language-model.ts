@@ -4,12 +4,19 @@ import type { LanguageModel, ToolSet } from 'ai'
 import {
   DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS,
   DEEPSEEK_OFFICIAL_ORIGIN,
+  MUSE_AGENT_MAX_OUTPUT_TOKENS,
+  MUSE_OFFICIAL_ORIGIN,
   deepSeekResponsesReasoningBody,
   deepSeekThinkingBody,
   isDeepSeekV4Model,
+  isMuseModel,
   isOfficialDeepSeek,
+  isOfficialMuse,
+  museChatThinkingBody,
+  museResponsesReasoningBody,
   resolveOfficialDeepSeekModel,
   type DeepSeekReasoningLevel,
+  type MuseReasoningLevel,
 } from '@wyckoff/shared'
 
 export type ChatLanguageModelConfig = {
@@ -18,7 +25,7 @@ export type ChatLanguageModelConfig = {
   api_key: string
   base_url: string
   protocol?: 'openai' | 'anthropic'
-  reasoning_level?: DeepSeekReasoningLevel
+  reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel
 }
 
 export type ResolvedChatLanguageModel = {
@@ -59,6 +66,21 @@ export function resolveChatLanguageModel(
     return { model, nestedModel: model, providerTools: {}, transport: 'chat' }
   }
 
+  if (isOfficialMuse(config.provider, config.model, config.base_url)) {
+    const provider = createOpenAI({
+      apiKey: config.api_key,
+      baseURL: config.base_url,
+      fetch: fetchImpl,
+    })
+    return {
+      model: provider.responses(config.model),
+      nestedModel: provider.chat(config.model),
+      providerTools: {},
+      transport: 'responses',
+      maxOutputTokens: MUSE_AGENT_MAX_OUTPUT_TOKENS,
+    }
+  }
+
   const resolvedConfig = resolveOfficialDeepSeekModel(config.provider, config.model, config.base_url)
   const modelName = resolvedConfig.model
   const nestedProvider = createOpenAI({
@@ -82,6 +104,36 @@ export function resolveChatLanguageModel(
     providerTools: { web_search: provider.tools.webSearch({}) } as ToolSet,
     transport: 'responses',
     maxOutputTokens: DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS,
+  }
+}
+
+export function patchMuseApiBody(
+  requestUrl: string,
+  body: BodyInit | null | undefined,
+  requestedLevel?: string,
+): BodyInit | null | undefined {
+  if (typeof body !== 'string') return body
+  let url: URL
+  try {
+    url = new URL(requestUrl)
+  } catch {
+    return body
+  }
+  if (url.origin !== MUSE_OFFICIAL_ORIGIN) return body
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>
+    const model = String(parsed.model || '')
+    if (!isMuseModel(model)) return body
+    const isResponses = url.pathname.endsWith('/responses')
+    const patched: Record<string, unknown> = {
+      ...parsed,
+      ...(isResponses
+        ? museResponsesReasoningBody(requestedLevel, model)
+        : museChatThinkingBody(requestedLevel, model)),
+    }
+    return JSON.stringify(patched)
+  } catch {
+    return body
   }
 }
 

@@ -1,4 +1,3 @@
-import { isCnSymbol } from '@wyckoff/shared'
 import { matchesSelectedQuery } from '@/components/stock-search-box'
 import { resolveStockQuery, type StockSearchResult } from '@/lib/market-search'
 
@@ -67,41 +66,30 @@ export type FibChartResult =
   | { ok: true; view: FibChartView }
   | { ok: false; reason: 'unsupported' | 'short' | 'fetch' }
 
-const EASTMONEY_KLINE = 'https://push2his.eastmoney.com/api/qt/stock/kline/get'
-
 export function normalizeAshareCode(raw: string): string {
   return raw.trim().toUpperCase().replace(/\.(SH|SZ|BJ)$/, '')
 }
 
 /** Shanghai / Shenzhen prefix for the legend. Beijing, HK, and US stay off this public chart. */
 export function tradingViewSymbol(raw: string): string | null {
-  const code = normalizeAshareCode(raw)
-  if (!isCnSymbol(code)) return null
-  if (code.startsWith('6') || code.startsWith('5')) return `SSE:${code}`
-  if (code.startsWith('0') || code.startsWith('1') || code.startsWith('2') || code.startsWith('3')) return `SZSE:${code}`
-  return null
+  const clean = raw.trim().toUpperCase()
+  if (!clean || /^\d{6}(?:\.(?:SH|SZ|BJ))?$/.test(clean) || /\.(SH|SZ|BJ|HK)$/.test(clean)) return null
+  if (clean.includes(':')) return clean
+  if (/(USDT|USDC|BUSD|-USD|-USDT|\/)/.test(clean) || /^(BTC|ETH|SOL|BNB|XRP|ADA|DOGE)$/.test(clean)) {
+    return clean.endsWith('USDT') ? `BINANCE:${clean}` : `BINANCE:${clean.replace(/[-/].*$/, '')}USDT`
+  }
+  const ticker = clean.endsWith('.US') ? clean.slice(0, -3) : clean
+  return /^[A-Z][A-Z0-9.-]{0,15}$/.test(ticker) ? `NASDAQ:${ticker}` : null
 }
 
-export function eastmoneySecId(raw: string): string | null {
-  const code = normalizeAshareCode(raw)
-  if (!isCnSymbol(code)) return null
-  if (code.startsWith('6') || code.startsWith('5')) return `1.${code}`
-  return `0.${code}`
-}
-
-export function publicDailyBarsUrl(raw: string): string | null {
-  const secid = eastmoneySecId(raw)
-  if (!secid) return null
-  const params = new URLSearchParams({
-    secid,
-    fields1: 'f1,f2,f3,f4,f5,f6',
-    fields2: 'f51,f52,f53,f54,f55,f56',
-    klt: '101',
-    fqt: '1',
-    end: '20500101',
-    lmt: String(FIB_HISTORY_BARS),
-  })
-  return `${EASTMONEY_KLINE}?${params}`
+export async function fetchPublicDailyBars(code: string, fetcher: typeof fetch = globalThis.fetch): Promise<FibBar[]> {
+  const tvSym = tradingViewSymbol(code)
+  if (!tvSym) return []
+  const params = new URLSearchParams({ symbol: tvSym, interval: '1D', bars: String(FIB_HISTORY_BARS) })
+  const resp = await fetcher(`/api/market/klines?${params}`)
+  if (!resp.ok) throw new Error(`tradingview kline ${resp.status}`)
+  const payload = (await resp.json()) as { data?: FibBar[] }
+  return Array.isArray(payload.data) ? payload.data.filter((b) => b.date && b.close > 0) : []
 }
 
 export function parseEastmoneyKlines(payload: unknown): FibBar[] {
@@ -177,14 +165,6 @@ export async function buildFibChartView(
   } catch {
     return { ok: false, reason: 'fetch' }
   }
-}
-
-export async function fetchPublicDailyBars(code: string, fetcher: typeof fetch = globalThis.fetch): Promise<FibBar[]> {
-  const url = publicDailyBarsUrl(code)
-  if (!url) return []
-  const resp = await fetcher(url)
-  if (!resp.ok) throw new Error(`eastmoney kline ${resp.status}`)
-  return parseEastmoneyKlines(await resp.json())
 }
 
 function readKlines(payload: unknown): unknown[] {

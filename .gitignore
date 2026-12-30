@@ -42,6 +42,7 @@ data/concept_heat_history.json
 data/funnel_snapshots/*
 !data/funnel_snapshots/.gitkeep
 data/strategy_shadow/
+data/selfhost/
 logs/
 artifacts/
 tmp/
@@ -58,6 +59,7 @@ reports/
 .env
 .env.*
 !.env.example
+!.env.selfhost.example
 .envrc
 *.local
 *.local.json

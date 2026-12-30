@@ -10,17 +10,15 @@ logger = logging.getLogger(__name__)
 
 
 def search_stock_by_name(keyword: str, tool_context: ToolContext | None = None) -> list[dict]:
-    """根据关键词搜索 A 股 / ETF / 美股 / 港股，支持名称和代码双向模糊搜索。"""
+    """搜索美股与加密货币（TradingView Symbol Search，排除中国 A 股）。"""
+    _ = tool_context
     try:
-        from integrations.fetch_a_share_csv import get_all_stocks
+        from integrations.data_source_tradingview import search_tv_symbols
 
         kw = keyword.strip()
-        results = _search_a_share_stocks(get_all_stocks(), kw)
-        _enrich_search_results(results[:3])
-        if len(results) < 10:
-            results.extend(_search_market_universe_meta(kw, 10 - len(results)))
+        results = search_tv_symbols(kw, limit=10)
         if not results:
-            return [{"message": f"未找到与 '{kw}' 匹配的股票"}]
+            return [{"message": f"未找到与 '{kw}' 匹配的美股或加密货币标的"}]
         return results
     except Exception as e:
         logger.exception("search_stock_by_name error")

@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 # 只列真正需要的：这张表还有 chat_provider / custom_providers 等字段，
 # 但本地的模型配置是一个 models 列表结构（见 _merge_models），不是平铺的键。
 _DATA_SOURCE_KEYS = {
+    "tradingview_session_id": "tradingview_session_id",
+    "tradingview_session_id_sign": "tradingview_session_id_sign",
     "tickflow_api_key": "tickflow_api_key",
     "tushare_token": "tushare_token",
 }
@@ -39,6 +41,7 @@ _DATA_SOURCE_KEYS = {
 # provider 名 → 云端列前缀。本地 models 列表里的 provider_name 用左边这套。
 _PROVIDERS = {
     "gemini": "gemini",
+    "muse": "muse",
     "openai": "openai",
     "deepseek": "deepseek",
     "claude": "anthropic",  # 云端列名是 anthropic_*，本地 provider 叫 claude

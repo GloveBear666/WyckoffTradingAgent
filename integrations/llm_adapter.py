@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 # 参考: https://docs.litellm.ai/docs/providers
 PROVIDER_PREFIX_MAP: dict[str, str] = {
     "gemini": "gemini",
+    "muse": "openai",  # Meta Model API OpenAI-compatible
     "openai": "openai",
     "longcat": "openai",
     "efficiency": "openai",

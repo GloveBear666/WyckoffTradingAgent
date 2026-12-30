@@ -32,6 +32,7 @@ def create_provider(
     if cls is None:
         install_hints = {
             "gemini": "pip install google-genai",
+            "muse": "pip install openai",
             "claude": "pip install anthropic",
             "openai": "pip install openai",
             "deepseek": "pip install openai",

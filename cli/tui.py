@@ -1781,14 +1781,16 @@ _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
 _DEFAULT_MODEL_BY_PROVIDER = {
-    "gemini": "gemini-2.0-flash",
+    "gemini": "gemini-2.5-flash",
+    "muse": "muse-spark-1.3",
     "openai": "gpt-4o",
     "deepseek": "deepseek-v4-flash",
     "claude": "claude-sonnet-4-20250514",
 }
 _MODEL_PROVIDER_OPTIONS = [
     ("gemini", "Gemini (Google)"),
-    ("openai", "OpenAI / 兼容接口 (LongCat, Qwen...)"),
+    ("muse", "Meta Muse (api.meta.ai)"),
+    ("openai", "OpenAI / 兼容接口"),
     ("deepseek", "DeepSeek V4 官方 API"),
     ("claude", "Claude (Anthropic)"),
 ]
@@ -3861,11 +3863,16 @@ class WyckoffTUI(App):
     # ----- /config 交互 -----
 
     _CONFIG_KEYS = {
-        "tushare_token": ("Tushare Token", "TUSHARE_TOKEN", "", "secret"),
-        "tickflow_api_key": (
-            "TickFlow API Key",
-            "TICKFLOW_API_KEY",
-            "购买: https://tickflow.org/auth/register?ref=5N4NKTCPL4",
+        "tradingview_session_id": (
+            "TradingView Session ID",
+            "TRADINGVIEW_SESSION_ID",
+            "订阅账号 Cookie 中的 sessionid，用于美股/加密货币实时与历史 K 线",
+            "secret",
+        ),
+        "tradingview_session_id_sign": (
+            "TradingView Session Sign",
+            "TRADINGVIEW_SESSION_ID_SIGN",
+            "可选：订阅账号 Cookie 中的 sessionid_sign",
             "secret",
         ),
         "stream_chunk_timeout_seconds": (
@@ -4047,11 +4054,7 @@ class WyckoffTUI(App):
         elif callback_id == "model_provider":
             self._input_buf["provider"] = value
             log.write(Text.from_markup(f"  供应商: {value}"))
-            log.write(
-                Text.from_markup(
-                    "  输入 API Key（购买: [link=https://www.1route.dev/register?aff=359904261]1route.dev[/link]）："
-                )
-            )
+            log.write(Text.from_markup("  输入 API Key："))
             inp.placeholder = "API Key..."
             inp.password = True
             self._input_mode = _InputState.MODEL_KEY
@@ -4198,11 +4201,7 @@ class WyckoffTUI(App):
             return
         self._input_buf["provider"] = prov
         log.write(Text.from_markup(f"  供应商: {prov}"))
-        log.write(
-            Text.from_markup(
-                "  输入 API Key（购买: [link=https://www.1route.dev/register?aff=359904261]1route.dev[/link]）："
-            )
-        )
+        log.write(Text.from_markup("  输入 API Key："))
         inp.placeholder = "API Key..."
         inp.password = True
         self._input_mode = _InputState.MODEL_KEY

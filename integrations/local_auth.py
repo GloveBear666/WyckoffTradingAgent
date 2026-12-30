@@ -293,9 +293,9 @@ def _get_timeout_seconds(key: str, config: dict[str, Any] | None = None) -> int:
 
 
 def _create_client():
-    from supabase import create_client
+    from integrations.supabase_base import create_anon_client
 
-    return create_client(SUPABASE_ANON_URL, SUPABASE_ANON_KEY)
+    return create_anon_client()
 
 
 def _invalid_session_error(exc: Exception) -> bool:

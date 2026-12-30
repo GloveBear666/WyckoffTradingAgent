@@ -15,7 +15,7 @@ export interface MarketWatchQuote {
 
 export interface MarketWatchSnapshot {
   state: MarketWatchState
-  source: 'tickflow' | 'none'
+  source: 'tradingview' | 'tickflow' | 'none'
   requestedCodes: string[]
   quotes: MarketWatchQuote[]
   fetchedAt: string

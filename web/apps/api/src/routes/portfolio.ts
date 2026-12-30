@@ -1,8 +1,15 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { normalizePortfolioCode, refreshPortfolioTotalEquity, isValidBuyDt } from '@wyckoff/shared'
+import {
+  fetchTradingViewQuotes,
+  isValidBuyDt,
+  normalizePortfolioCode,
+  normalizeTradingViewSymbol,
+  refreshPortfolioTotalEquity,
+} from '@wyckoff/shared'
 import { authMiddleware, createUserSupabase, type AuthContext } from '../middleware/auth'
 import { isActivePlanetMember } from '../middleware/planet-membership'
+import { isSelfHostMode, loadSelfHostPortfolio, saveSelfHostPortfolio } from '../services/selfhost-store'
 import type { Env } from '../app'
 
 type PortfolioBindings = { Bindings: Env; Variables: { auth: AuthContext } }
@@ -41,6 +48,9 @@ portfolioRoutes.use('*', authMiddleware)
 
 portfolioRoutes.get('/', async (c) => {
   const auth = c.get('auth')
+  if (isSelfHostMode(c.env)) {
+    return c.json(await loadSelfHostPortfolio(c.env, auth.userId))
+  }
   const supabase = createUserSupabase(c.env, auth.accessToken)
   if (!(await isActivePlanetMember(supabase, auth.userId))) return c.json({ error: 'Planet membership required' }, 403)
   const result = await loadPortfolio(supabase, auth.userId)
@@ -51,6 +61,30 @@ portfolioRoutes.put('/', async (c) => {
   const auth = c.get('auth')
   const body = parsePortfolioInput(await c.req.json().catch(() => null))
   if ('error' in body) return c.json(body, 400)
+
+  if (isSelfHostMode(c.env)) {
+    let totalEquity: number | null = body.data.free_cash
+    try {
+      const codes = body.data.positions.map((p) => p.code)
+      const quotes = codes.length ? await fetchTradingViewQuotes(codes) : {}
+      let mv = 0
+      for (const pos of body.data.positions) {
+        const tvSym = normalizeTradingViewSymbol(pos.code)
+        const price = quotes[tvSym]?.close ?? pos.cost_price
+        mv += price * pos.shares
+      }
+      totalEquity = Number((body.data.free_cash + mv).toFixed(2))
+    } catch {
+      totalEquity = null
+    }
+    const saved = await saveSelfHostPortfolio(c.env, auth.userId, {
+      free_cash: body.data.free_cash,
+      total_equity: totalEquity,
+      valuation_updated_at: new Date().toISOString(),
+      positions: body.data.positions,
+    })
+    return c.json(saved)
+  }
 
   const supabase = createUserSupabase(c.env, auth.accessToken)
   if (!(await isActivePlanetMember(supabase, auth.userId))) return c.json({ error: 'Planet membership required' }, 403)
@@ -86,7 +120,7 @@ export function parsePortfolioInput(raw: unknown):
     if (!code) {
       return {
         error: `Invalid position code: ${item.code}`,
-        details: 'Use A-share 6 digits, HK like 00700.HK, or US like AAPL.US',
+        details: 'Use US stocks (e.g. AAPL, NVDA, NASDAQ:AAPL) or Crypto (e.g. BTCUSDT, ETHUSDT, BINANCE:BTCUSDT)',
       }
     }
     positions.push({ ...item, code })

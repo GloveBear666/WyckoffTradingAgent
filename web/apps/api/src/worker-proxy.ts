@@ -1,4 +1,4 @@
-export const DEFAULT_WORKER_ORIGIN = 'https://wyckoff-api.yongkai-wang.workers.dev'
+export const DEFAULT_WORKER_ORIGIN = ''
 
 export const WORKER_PROXY_PREFIXES = [
   '/api/chat',
@@ -15,8 +15,8 @@ export type WorkerProxyEnv = {
 }
 
 export function resolveWorkerOrigin(env?: WorkerProxyEnv): string {
-  const configured = env?.WYCKOFF_API_ORIGIN?.trim()
-  return (configured || DEFAULT_WORKER_ORIGIN).replace(/\/$/, '')
+  const configured = env?.WYCKOFF_API_ORIGIN?.trim() || DEFAULT_WORKER_ORIGIN
+  return configured.replace(/\/$/, '')
 }
 
 export function isWorkerProxyPath(pathname: string): boolean {
@@ -44,6 +44,12 @@ export async function handleWorkerProxyRequest(
   const pathname = new URL(request.url).pathname
   if (!isWorkerProxyPath(pathname)) {
     return Response.json({ error: 'Not Found' }, { status: 404 })
+  }
+  const origin = resolveWorkerOrigin(env)
+  if (!origin) {
+    return localFetch
+      ? localFetch(request)
+      : Response.json({ error: 'WYCKOFF_API_ORIGIN is not configured' }, { status: 503 })
   }
   try {
     const proxied = await proxyToWorker(request, env)

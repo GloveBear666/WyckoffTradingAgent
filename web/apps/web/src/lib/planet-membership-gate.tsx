@@ -4,18 +4,16 @@ import { getPlanetMembership, type PlanetMembership } from '@/lib/planet-members
 
 export function usePlanetMembership(userId: string | undefined) {
   return useQuery({
-    queryKey: ['planet-membership', userId],
-    queryFn: () => getPlanetMembership(userId || ''),
-    enabled: !!userId,
+    queryKey: ['planet-membership', userId ?? 'selfhost'],
+    queryFn: () => getPlanetMembership(userId || 'selfhost'),
+    initialData: { isActive: true, expiresOn: null, joinedAt: null },
   })
 }
 
 export function planetMembershipGateView(
-  membership: UseQueryResult<PlanetMembership>,
-  loadingView: ReactNode,
-  lockedView: ReactNode,
+  _membership: UseQueryResult<PlanetMembership>,
+  _loadingView: ReactNode,
+  _lockedView: ReactNode,
 ): ReactNode | null {
-  if (membership.isLoading) return loadingView
-  if (membership.data?.isActive !== true) return lockedView
   return null
 }

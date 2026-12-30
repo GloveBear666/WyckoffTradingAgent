@@ -125,7 +125,13 @@ function marketDataPlugin(): Plugin {
       const outDir = path.resolve(__dirname, 'dist', 'market-data')
       await fs.mkdir(outDir, { recursive: true })
       await Promise.all(
-        Array.from(MARKET_DATA_FILES, (file) => fs.copyFile(sourceForMarketDataFile(file), path.join(outDir, file))),
+        Array.from(MARKET_DATA_FILES, async (file) => {
+          try {
+            await fs.copyFile(sourceForMarketDataFile(file), path.join(outDir, file))
+          } catch (err: unknown) {
+            if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err
+          }
+        }),
       )
     },
   }

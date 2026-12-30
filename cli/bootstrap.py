@@ -26,14 +26,25 @@ def load_config_env() -> None:
     from cli.auth import load_config
 
     cfg = load_config()
-    for key, env_key in [("tushare_token", "TUSHARE_TOKEN"), ("tickflow_api_key", "TICKFLOW_API_KEY")]:
+    for key, env_key in [
+        ("tradingview_session_id", "TRADINGVIEW_SESSION_ID"),
+        ("tradingview_session_id_sign", "TRADINGVIEW_SESSION_ID_SIGN"),
+        ("tushare_token", "TUSHARE_TOKEN"),
+        ("tickflow_api_key", "TICKFLOW_API_KEY"),
+    ]:
         value = str(cfg.get(key, "") or "").strip()
         if value:
             os.environ.setdefault(env_key, value)
 
 
 def seed_model_env(configs: list[dict[str, Any]]) -> None:
-    env_map = {"gemini": "GEMINI_API_KEY", "claude": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+    env_map = {
+        "gemini": "GEMINI_API_KEY",
+        "muse": "MUSE_API_KEY",
+        "claude": "ANTHROPIC_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "deepseek": "DEEPSEEK_API_KEY",
+    }
     for cfg in configs:
         env_key = env_map.get(cfg.get("provider_name", ""))
         if env_key and cfg.get("api_key"):

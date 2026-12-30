@@ -1,7 +1,7 @@
 'use strict'
 
-const LATEST_URL = 'https://wyckoff-analysis.pages.dev/desktop/latest'
-const RELEASE_PREFIX = '/YoungCan-Wang/WyckoffTradingAgent/releases/'
+const LATEST_URL = String(process.env.WYCKOFF_UPDATE_URL || '').trim()
+const RELEASE_PREFIX = String(process.env.WYCKOFF_RELEASE_PREFIX || '').trim()
 
 function versionParts (value) {
   if (!/^\d+\.\d+\.\d+$/.test(String(value || ''))) return null
@@ -28,6 +28,9 @@ function isAllowedReleaseUrl (value) {
 }
 
 async function checkForDesktopUpdate (fetchImpl, currentVersion) {
+  if (!LATEST_URL) {
+    return { ok: true, currentVersion, latestVersion: currentVersion, updateAvailable: false, releaseUrl: '' }
+  }
   try {
     const response = await fetchImpl(LATEST_URL)
     if (!response.ok) return { ok: false, currentVersion }

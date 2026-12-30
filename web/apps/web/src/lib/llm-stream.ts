@@ -1,9 +1,13 @@
 import {
   DEEPSEEK_AGENT_MAX_OUTPUT_TOKENS,
   DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS,
+  MUSE_REPORT_MAX_OUTPUT_TOKENS,
   deepSeekThinkingBody,
   isOfficialDeepSeek,
+  isOfficialMuse,
+  museChatThinkingBody,
   resolveOfficialDeepSeekModel,
+  type DeepSeekReasoningLevel,
 } from '@wyckoff/shared'
 import type { LLMConfig } from './chat-agent'
 
@@ -178,11 +182,14 @@ function buildStreamRequest(
 ): StreamRequest {
   if (protocol === 'anthropic') return buildAnthropicRequest(config, messages, opts)
   const officialDeepSeek = isOfficialDeepSeek(config.provider || 'deepseek', config.model, config.base_url)
+  const officialMuse = isOfficialMuse(config.provider || 'muse', config.model, config.base_url)
   const resolved = resolveOfficialDeepSeekModel(config.provider || 'deepseek', config.model, config.base_url)
-  const reasoningLevel = config.reasoning_level || resolved.reasoningLevel || 'low'
+  const deepSeekLevel = (config.reasoning_level as DeepSeekReasoningLevel | undefined) || resolved.reasoningLevel || 'low'
   const maxTokens = officialDeepSeek
     ? Math.max(opts.maxTokens ?? 0, DEEPSEEK_REPORT_MAX_OUTPUT_TOKENS)
-    : opts.maxTokens ?? 4096
+    : officialMuse
+      ? Math.max(opts.maxTokens ?? 0, MUSE_REPORT_MAX_OUTPUT_TOKENS)
+      : opts.maxTokens ?? 4096
   return {
     url: '/api/llm-proxy/chat/completions',
     headers: {
@@ -194,7 +201,8 @@ function buildStreamRequest(
       model: resolved.model,
       messages,
       ...(!officialDeepSeek ? { temperature: opts.temperature ?? 0.5 } : {}),
-      ...(officialDeepSeek ? deepSeekThinkingBody(reasoningLevel) : {}),
+      ...(officialDeepSeek ? deepSeekThinkingBody(deepSeekLevel) : {}),
+      ...(officialMuse ? museChatThinkingBody(config.reasoning_level, resolved.model) : {}),
       max_tokens: maxTokens,
       stream: true,
     }),

@@ -1,24 +1,34 @@
 import {
   normalizeGeminiStream,
 } from '../../../packages/shared/src/gemini-sse-normalize'
-import { ALLOWED_PROXY_TARGET_ORIGINS } from '../../../packages/shared/src/constants'
+import {
+  ALLOWED_PROXY_TARGET_ORIGINS,
+  isSafeProviderBaseUrl,
+} from '../../../packages/shared/src/constants'
 
-const ALLOWED_ORIGINS = new Set([
-  'https://wyckoff-analysis.pages.dev',
-  'https://wyckoff.pages.dev',
+const LOCAL_ALLOWED_ORIGINS = new Set([
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:8787',
+  'http://127.0.0.1:8787',
 ])
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'OPTIONS'])
 const MAX_BODY_BYTES = 2 * 1024 * 1024
 const UPSTREAM_TIMEOUT_MS = 60_000
 
-function corsHeaders(origin: string | null): Record<string, string> {
+function isAllowedOrigin(origin: string | null, env?: { ALLOWED_ORIGINS?: string }): boolean {
+  if (!origin) return true
+  if (LOCAL_ALLOWED_ORIGINS.has(origin)) return true
+  const extra = String(env?.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean)
+  return extra.includes(origin)
+}
+
+function corsHeaders(origin: string | null, env?: { ALLOWED_ORIGINS?: string }): Record<string, string> {
   return {
-    ...(origin && ALLOWED_ORIGINS.has(origin) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}),
+    ...(origin && isAllowedOrigin(origin, env) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}),
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'authorization, content-type, accept, x-api-key, anthropic-version, x-target-url',
-  'Access-Control-Max-Age': '86400',
+    'Access-Control-Max-Age': '86400',
   }
 }
 
@@ -31,17 +41,18 @@ const FORWARD_HEADERS = new Set([
 ])
 
 const ALLOWED_TARGET_ORIGINS: Set<string> = new Set(ALLOWED_PROXY_TARGET_ORIGINS)
-
-const JSON_CONTENT_RE = /\bapplication\/json\b/i
 const SSE_CONTENT_RE = /\btext\/event-stream\b/i
-const ONE_ROUTE_ORIGINS = new Set(['https://api.1route.dev', 'https://www.1route.dev'])
 
-function normalizeTargetUrl(raw: string): URL | null {
+function normalizeTargetUrl(raw: string, extraAllowedOrigins?: string): URL | null {
   try {
     const url = new URL(raw)
-    if (!['https:', 'http:'].includes(url.protocol)) return null
-    if (!ALLOWED_TARGET_ORIGINS.has(url.origin)) return null
-    return url
+    if (!isSafeProviderBaseUrl(url.href, extraAllowedOrigins)) return null
+    if (ALLOWED_TARGET_ORIGINS.has(url.origin)) return url
+    const extra = String(extraAllowedOrigins || '').split(',').map((s) => s.trim()).filter(Boolean)
+    if (extra.some((item) => { try { return new URL(item).origin === url.origin } catch { return false } })) {
+      return url
+    }
+    return null
   } catch {
     return null
   }
@@ -52,41 +63,16 @@ function joinTargetUrl(targetUrl: URL, proxyPath: string, search: string): strin
   return `${base}${proxyPath}${search}`
 }
 
-function isOneRouteChatCompletion(targetUrl: URL, proxyPath: string): boolean {
-  return ONE_ROUTE_ORIGINS.has(targetUrl.origin) && proxyPath.endsWith('/chat/completions')
-}
-
 function isGeminiChatCompletion(targetUrl: URL, proxyPath: string): boolean {
   return targetUrl.origin === 'https://generativelanguage.googleapis.com' && proxyPath.endsWith('/chat/completions')
 }
 
-function buildOneRouteChatBody(body: ArrayBuffer, contentType: string): BodyInit {
-  if (!JSON_CONTENT_RE.test(contentType) || body.byteLength === 0) return body
-
-  try {
-    const payload = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>
-    delete payload.stream_options
-
-    if (Array.isArray(payload.messages)) {
-      payload.messages = payload.messages.map((message) => {
-        if (!message || typeof message !== 'object' || Array.isArray(message)) return message
-        const item = message as Record<string, unknown>
-        return item.role === 'developer' ? { ...item, role: 'system' } : item
-      })
-    }
-
-    return JSON.stringify(payload)
-  } catch {
-    return body
-  }
-}
-
-export const onRequest: PagesFunction = async (context) => {
-  const { request } = context
+export const onRequest: PagesFunction<{ ALLOWED_ORIGINS?: string; ALLOWED_CUSTOM_MODEL_ORIGINS?: string }> = async (context) => {
+  const { request, env } = context
   const origin = request.headers.get('Origin')
-  const cors = corsHeaders(origin)
+  const cors = corsHeaders(origin, env)
 
-  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+  if (origin && !isAllowedOrigin(origin, env)) {
     return Response.json({ error: 'Origin is not allowed' }, { status: 403 })
   }
   if (!ALLOWED_METHODS.has(request.method)) {
@@ -101,7 +87,7 @@ export const onRequest: PagesFunction = async (context) => {
   if (!targetUrl) {
     return Response.json({ error: 'Missing X-Target-URL header' }, { status: 400 })
   }
-  const target = normalizeTargetUrl(targetUrl)
+  const target = normalizeTargetUrl(targetUrl, env?.ALLOWED_CUSTOM_MODEL_ORIGINS)
   if (!target) {
     return Response.json({ error: 'X-Target-URL is not allowed' }, { status: 403, headers: cors })
   }
@@ -127,13 +113,10 @@ export const onRequest: PagesFunction = async (context) => {
   headers.set('user-agent', 'wyckoff-agent/1.0')
 
   try {
-    const requestBody = body && isOneRouteChatCompletion(target, proxyPath)
-      ? buildOneRouteChatBody(body, headers.get('content-type') || '')
-      : body
     const response = await fetch(dest, {
       method: request.method,
       headers,
-      body: requestBody,
+      body,
       redirect: 'manual',
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     })
