@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, LayoutDashboard, Plus, Save, Trash2 } from 'lucide-react'
 import { apiFetch, getSelfHostAuthToken } from '@/lib/api-url'
 import { isSelfHostWeb, supabase } from '@/lib/supabase'
@@ -104,7 +104,7 @@ function PortfolioPageContent() {
           portfolio={databaseDraft}
           fullLoading={fullDiag.loading}
           progress={fullDiag.progress}
-          onChange={(draft) => { portfolioData.resetSave(); setDatabaseDraft(draft) }}
+          onChange={(draft) => { portfolioData.resetSave(); setDatabaseDraft({ ...draft, valuation_warning: undefined }) }}
           onDiagnosis={() => { void portfolioData.save(databaseDraft).then((saved) => fullDiag.run(saved)).catch(() => undefined) }}
           onSave={() => { void portfolioData.save(databaseDraft).catch(() => undefined) }}
           saving={portfolioData.isSaving}
@@ -121,6 +121,7 @@ function PortfolioPageContent() {
 }
 
 function usePortfolioData(userId: string | undefined) {
+  const queryClient = useQueryClient()
   const membership = usePlanetMembership(userId)
   const portfolio = useQuery({
     queryKey: ['portfolio', userId],
@@ -129,7 +130,10 @@ function usePortfolioData(userId: string | undefined) {
   })
   const saveMutation = useMutation({
     mutationFn: (draft: Portfolio) => portfolioApi('PUT', draft),
-    onSuccess: (saved) => portfolio.refetch().then(() => saved),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['portfolio', userId], saved)
+      return saved
+    },
   })
   const isPlanetMember = membership.data?.isActive === true
   return {
@@ -402,6 +406,15 @@ function ManualInput({
       {portfolio.valuation_warning && <div className="border-b border-amber-500/30 bg-amber-500/5 px-4 py-2 text-sm text-amber-700 dark:text-amber-300">{portfolio.valuation_warning}</div>}
       {saveSuccess && !saveError && <div className="border-b border-emerald-500/30 bg-emerald-500/5 px-4 py-2 text-sm text-emerald-700 dark:text-emerald-300">{t('portfolio.saved')}</div>}
       {progress && <DiagProgressBar progress={progress} />}
+      {portfolio.positions.length > 0 && (
+        <div className="hidden items-center gap-3 border-b border-border bg-muted/20 px-4 py-2 text-xs font-medium text-muted-foreground sm:flex">
+          <span className="w-36">{t('portfolio.code')}</span>
+          <span className="w-36">{t('portfolio.name')}</span>
+          <span className="w-20">{t('portfolio.shares')}</span>
+          <span className="w-24">{t('portfolio.costPrice')}</span>
+          <span className="w-36">{t('portfolio.buyDate')}</span>
+        </div>
+      )}
       <div className="divide-y divide-border">
         {portfolio.positions.map((pos, i) => (
           <ManualPositionRow key={i} position={pos} onChange={(patch) => updatePosition(i, patch)} onRemove={() => removePosition(i)} />
@@ -419,8 +432,8 @@ function ManualPositionRow({ position, onChange, onRemove }: { position: Positio
   const cls = 'rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none'
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-      <input value={String(position.code)} onChange={(e) => onChange({ code: e.target.value })} placeholder={t('portfolio.code')} className={`${cls} w-36`} title={t('portfolio.invalidCode')} />
-      <input value={position.name || ''} onChange={(e) => onChange({ name: e.target.value || null })} placeholder={t('portfolio.name')} className={`${cls} w-24`} />
+      <input value={String(position.code)} onChange={(e) => onChange({ code: e.target.value })} placeholder={`${t('portfolio.code')} (NVDA)`} className={`${cls} w-36 font-mono`} title={t('portfolio.invalidCode')} aria-label={t('portfolio.code')} />
+      <input value={position.name || ''} onChange={(e) => onChange({ name: e.target.value || null })} placeholder={t('portfolio.name')} className={`${cls} w-36`} aria-label={t('portfolio.name')} />
       <input type="number" min={0} step="any" value={position.shares || ''} onChange={(e) => onChange({ shares: Number(e.target.value) || 0 })} placeholder={t('portfolio.shares')} className={`${cls} w-20`} />
       <input type="number" min={0} step="any" value={position.cost_price || ''} onChange={(e) => onChange({ cost_price: Number(e.target.value) || 0 })} placeholder={t('portfolio.costPrice')} className={`${cls} w-24`} />
       <input type="date" value={position.buy_dt || ''} onChange={(e) => onChange({ buy_dt: e.target.value || null })} className={`${cls} w-36`} aria-label={t('portfolio.buyDate')} />

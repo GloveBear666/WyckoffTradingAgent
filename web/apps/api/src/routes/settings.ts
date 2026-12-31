@@ -39,6 +39,7 @@ const SELFHOST_SETTINGS_SCHEMA = z.object({
   user_id: SHORT_STR.optional(),
   chat_provider: SHORT_STR.optional(),
   reasoning_effort: z.enum(['low', 'medium', 'high', 'max']).optional(),
+  tool_reasoning_effort: z.enum(['inherit', 'low', 'medium', 'high', 'max']).optional(),
   gemini_api_key: SECRET_STR.optional(),
   gemini_model: SHORT_STR.optional(),
   gemini_base_url: SHORT_STR.optional(),

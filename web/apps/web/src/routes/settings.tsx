@@ -3,8 +3,8 @@ import { User, ShieldCheck, Database, Brain, Bell, ChevronDown, Eye, EyeOff, Plu
 import { apiFetch, apiUrl, getSelfHostAuthToken } from '@/lib/api-url'
 import { isSelfHostWeb, supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
-import { PROVIDERS, PROVIDER_LABELS, PROVIDER_BASE_URLS, PROVIDER_DEFAULT_MODELS, PROVIDER_PRESET_MODELS, REASONING_EFFORTS } from '@wyckoff/shared'
-import type { Provider, ReasoningEffort } from '@wyckoff/shared'
+import { PROVIDERS, PROVIDER_LABELS, PROVIDER_BASE_URLS, PROVIDER_DEFAULT_MODELS, PROVIDER_PRESET_MODELS, REASONING_EFFORTS, TOOL_REASONING_EFFORTS } from '@wyckoff/shared'
+import type { Provider, ReasoningEffort, ToolReasoningEffort } from '@wyckoff/shared'
 import { usePreferences } from '@/lib/preferences'
 import { buildSettingsCapabilityRows, summarizeSettingsCapabilities } from '@/lib/settings-capabilities'
 
@@ -85,9 +85,11 @@ export function SettingsPage() {
               <ModelPanel
                 chatProvider={form.chatProvider}
                 reasoningEffort={form.reasoningEffort}
+                toolReasoningEffort={form.toolReasoningEffort}
                 configs={form.configs}
                 setChatProvider={form.setChatProvider}
                 setReasoningEffort={form.setReasoningEffort}
+                setToolReasoningEffort={form.setToolReasoningEffort}
                 updateConfig={form.updateConfig}
               />
             )}
@@ -174,6 +176,7 @@ function useSettingsForm(
       userId,
       chatProvider: snapshot.chatProvider,
       reasoningEffort: snapshot.reasoningEffort,
+      toolReasoningEffort: snapshot.toolReasoningEffort,
       configs: snapshot.configs,
       tradingviewSessionId: snapshot.tradingviewSessionId,
       tradingviewSessionSign: snapshot.tradingviewSessionSign,
@@ -213,6 +216,7 @@ function useSettingsForm(
 function useSettingsDraftState() {
   const [chatProvider, setChatProvider] = useState<Provider>('gemini')
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>('high')
+  const [toolReasoningEffort, setToolReasoningEffort] = useState<ToolReasoningEffort>('medium')
   const [configs, setConfigs] = useState<Record<string, ProviderConfig>>(() => buildDefaultProviderConfigs())
   const [tradingviewSessionId, setTradingviewSessionId] = useState('')
   const [tradingviewSessionSign, setTradingviewSessionSign] = useState('')
@@ -223,7 +227,7 @@ function useSettingsDraftState() {
   const [tgChatId, setTgChatId] = useState('')
 
   const fields = {
-    chatProvider, setChatProvider, reasoningEffort, setReasoningEffort, configs,
+    chatProvider, setChatProvider, reasoningEffort, setReasoningEffort, toolReasoningEffort, setToolReasoningEffort, configs,
     tradingviewSessionId, setTradingviewSessionId,
     tradingviewSessionSign, setTradingviewSessionSign,
     feishuWebhook, setFeishuWebhook, wecomWebhook, setWecomWebhook,
@@ -231,12 +235,13 @@ function useSettingsDraftState() {
   }
 
   const toSnapshot = useCallback((): SettingsDraftSnapshot => ({
-    chatProvider, reasoningEffort, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
-  }), [chatProvider, reasoningEffort, configs, dingtalkWebhook, feishuWebhook, tgBotToken, tgChatId, tradingviewSessionId, tradingviewSessionSign, wecomWebhook])
+    chatProvider, reasoningEffort, toolReasoningEffort, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
+  }), [chatProvider, reasoningEffort, toolReasoningEffort, configs, dingtalkWebhook, feishuWebhook, tgBotToken, tgChatId, tradingviewSessionId, tradingviewSessionSign, wecomWebhook])
 
   const applySnapshot = useCallback((next: SettingsDraftSnapshot) => {
     setChatProvider(next.chatProvider)
     setReasoningEffort(next.reasoningEffort)
+    setToolReasoningEffort(next.toolReasoningEffort)
     setConfigs(cloneProviderConfigs(next.configs))
     setTradingviewSessionId(next.tradingviewSessionId)
     setTradingviewSessionSign(next.tradingviewSessionSign)
@@ -261,7 +266,7 @@ function useSettingsCapabilityView(
   fields: ReturnType<typeof useSettingsDraftState>['fields'],
   savedSnapshot: SettingsDraftSnapshot,
 ) {
-  const { chatProvider, reasoningEffort, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId } = fields
+  const { chatProvider, reasoningEffort, toolReasoningEffort, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId } = fields
   const activeModelConfig = configs[chatProvider]
   const savedModelConfig = savedSnapshot.configs[savedSnapshot.chatProvider]
   const settingsCapabilities = useMemo(
@@ -281,9 +286,9 @@ function useSettingsCapabilityView(
   )
   const hasUnsavedDraft = useMemo(
     () => !sameSettingsSnapshot(savedSnapshot, {
-      chatProvider, reasoningEffort, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
+      chatProvider, reasoningEffort, toolReasoningEffort, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId,
     }),
-    [savedSnapshot, chatProvider, reasoningEffort, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId],
+    [savedSnapshot, chatProvider, reasoningEffort, toolReasoningEffort, configs, tradingviewSessionId, tradingviewSessionSign, feishuWebhook, wecomWebhook, dingtalkWebhook, tgBotToken, tgChatId],
   )
   return { settingsCapabilities, settingsCapabilitySummary, hasUnsavedDraft }
 }
@@ -294,10 +299,15 @@ function snapshotFromSettingsRow(data: SettingsRow): SettingsDraftSnapshot {
   const reasoningEffort: ReasoningEffort = (REASONING_EFFORTS as readonly string[]).includes(rawEffort)
     ? (rawEffort as ReasoningEffort)
     : 'high'
+  const rawToolEffort = settingString(data.tool_reasoning_effort).toLowerCase()
+  const toolReasoningEffort: ToolReasoningEffort = (TOOL_REASONING_EFFORTS as readonly string[]).includes(rawToolEffort)
+    ? (rawToolEffort as ToolReasoningEffort)
+    : 'medium'
   const configs = buildProviderConfigsFromSettings(data)
   return {
     chatProvider: provider,
     reasoningEffort,
+    toolReasoningEffort,
     configs: cloneProviderConfigs(configs),
     tradingviewSessionId: settingString(data.tradingview_session_id),
     tradingviewSessionSign: settingString(data.tradingview_session_id_sign),
@@ -613,12 +623,21 @@ const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
   max: '极高（最大思考深度）',
 }
 
-function ModelPanel({ chatProvider, reasoningEffort, configs, setChatProvider, setReasoningEffort, updateConfig }: {
+function toolReasoningEffortLabel(effort: ToolReasoningEffort, mainEffort: ReasoningEffort): string {
+  if (effort === 'inherit') return `跟随主思考深度（${REASONING_EFFORT_LABELS[mainEffort]}）`
+  if (effort === 'medium') return '中（均衡思考 · 推荐）'
+  if (effort === 'high') return '高（深度推理）'
+  return REASONING_EFFORT_LABELS[effort]
+}
+
+function ModelPanel({ chatProvider, reasoningEffort, toolReasoningEffort, configs, setChatProvider, setReasoningEffort, setToolReasoningEffort, updateConfig }: {
   chatProvider: Provider
   reasoningEffort: ReasoningEffort
+  toolReasoningEffort: ToolReasoningEffort
   configs: Record<string, ProviderConfig>
   setChatProvider: (provider: Provider) => void
   setReasoningEffort: (effort: ReasoningEffort) => void
+  setToolReasoningEffort: (effort: ToolReasoningEffort) => void
   updateConfig: (provider: string, field: keyof ProviderConfig, value: string) => void
 }) {
   const { t } = usePreferences()
@@ -635,20 +654,37 @@ function ModelPanel({ chatProvider, reasoningEffort, configs, setChatProvider, s
             {PROVIDERS.map((provider) => <option key={provider} value={provider}>{PROVIDER_LABELS[provider]}</option>)}
           </select>
         </div>
-        <div>
-          <label className="mb-1.5 block text-xs font-semibold text-muted-foreground">思考深度（Reasoning Effort）</label>
-          <select
-            value={reasoningEffort}
-            onChange={(e) => setReasoningEffort(e.target.value as ReasoningEffort)}
-            className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm outline-none transition focus:ring-2 focus:ring-primary/20 focus:border-primary font-medium"
-          >
-            {REASONING_EFFORTS.map((effort) => (
-              <option key={effort} value={effort}>{REASONING_EFFORT_LABELS[effort]}</option>
-            ))}
-          </select>
-          <p className="mt-1 text-[11px] text-muted-foreground">
-            作用于读盘室、单股分析、多标的对抗与持仓诊断（Gemini 2.5/3.x、Meta Muse、DeepSeek、Claude、OpenAI 推理模型自动适配大输出上限与长上下文）。
-          </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-muted-foreground">主思考深度（Reasoning Effort）</label>
+            <select
+              value={reasoningEffort}
+              onChange={(e) => setReasoningEffort(e.target.value as ReasoningEffort)}
+              className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm outline-none transition focus:ring-2 focus:ring-primary/20 focus:border-primary font-medium"
+            >
+              {REASONING_EFFORTS.map((effort) => (
+                <option key={effort} value={effort}>{REASONING_EFFORT_LABELS[effort]}</option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              作用于读盘室主结论、持仓诊断与多标的对抗（Gemini 2.5/3.x/4、Meta Muse、DeepSeek、Claude、OpenAI 自动适配）。
+            </p>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-muted-foreground">子工具思考深度（Tool Reasoning）</label>
+            <select
+              value={toolReasoningEffort}
+              onChange={(e) => setToolReasoningEffort(e.target.value as ToolReasoningEffort)}
+              className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm outline-none transition focus:ring-2 focus:ring-primary/20 focus:border-primary font-medium"
+            >
+              {TOOL_REASONING_EFFORTS.map((effort) => (
+                <option key={effort} value={effort}>{toolReasoningEffortLabel(effort, reasoningEffort)}</option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              作用于读盘室内部调用的单股威科夫诊断、指数复盘、策略建议与研报；档位越高判断越细，耗时也越长。
+            </p>
+          </div>
         </div>
       </div>
       <div className="space-y-3">
@@ -954,6 +990,7 @@ function buildSettingsPayload(args: {
   userId: string
   chatProvider: Provider
   reasoningEffort: ReasoningEffort
+  toolReasoningEffort: ToolReasoningEffort
   configs: Record<string, ProviderConfig>
   tradingviewSessionId: string
   tradingviewSessionSign: string
@@ -967,6 +1004,7 @@ function buildSettingsPayload(args: {
     user_id: args.userId,
     chat_provider: args.chatProvider,
     reasoning_effort: args.reasoningEffort,
+    ...(isSelfHostWeb ? { tool_reasoning_effort: args.toolReasoningEffort } : {}),
     gemini_api_key: args.configs.gemini?.api_key || '',
     gemini_model: args.configs.gemini?.model || PROVIDER_DEFAULT_MODELS.gemini,
     gemini_base_url: args.configs.gemini?.base_url || PROVIDER_BASE_URLS.gemini,
@@ -1044,6 +1082,7 @@ function statusDotClass(status: ReturnType<typeof buildSettingsCapabilityRows>[n
 interface SettingsDraftSnapshot {
   chatProvider: Provider
   reasoningEffort: ReasoningEffort
+  toolReasoningEffort: ToolReasoningEffort
   configs: Record<string, ProviderConfig>
   tradingviewSessionId: string
   tradingviewSessionSign: string
@@ -1058,6 +1097,7 @@ function emptySettingsSnapshot(): SettingsDraftSnapshot {
   return {
     chatProvider: 'gemini',
     reasoningEffort: 'high',
+    toolReasoningEffort: 'medium',
     configs: buildDefaultProviderConfigs(),
     tradingviewSessionId: '',
     tradingviewSessionSign: '',
@@ -1078,6 +1118,7 @@ function cloneProviderConfigs(configs: Record<string, ProviderConfig>): Record<s
 function sameSettingsSnapshot(left: SettingsDraftSnapshot, right: SettingsDraftSnapshot): boolean {
   if (left.chatProvider !== right.chatProvider) return false
   if (left.reasoningEffort !== right.reasoningEffort) return false
+  if (left.toolReasoningEffort !== right.toolReasoningEffort) return false
   if (left.tradingviewSessionId.trim() !== right.tradingviewSessionId.trim()) return false
   if (left.tradingviewSessionSign.trim() !== right.tradingviewSessionSign.trim()) return false
   if (left.feishuWebhook.trim() !== right.feishuWebhook.trim()) return false

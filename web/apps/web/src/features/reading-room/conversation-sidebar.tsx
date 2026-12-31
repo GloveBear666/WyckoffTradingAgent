@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, History, MessageSquareText, PanelLeftClose, PanelLeftOpen, Pencil, Plus, X } from 'lucide-react'
+import { Check, History, LoaderCircle, MessageSquareText, PanelLeftClose, PanelLeftOpen, Pencil, Plus, X } from 'lucide-react'
 import {
   formatConversationDate,
   normalizeConversationTitle,
@@ -9,6 +9,7 @@ import {
 export interface ConversationSidebarProps {
   conversations: ReadingRoomConversation[]
   activeId: string
+  runningIds: ReadonlySet<string>
   collapsed: boolean
   onCreate: () => void
   onToggle: () => void
@@ -20,6 +21,7 @@ export interface ConversationSidebarProps {
 interface ConversationListItemProps {
   conversation: ReadingRoomConversation
   active: boolean
+  running: boolean
   canRemove: boolean
   onSelect: () => void
   onRemove: () => void
@@ -29,6 +31,7 @@ interface ConversationListItemProps {
 export function ConversationSidebar({
   conversations,
   activeId,
+  runningIds,
   collapsed,
   onCreate,
   onToggle,
@@ -37,17 +40,17 @@ export function ConversationSidebar({
   onRename,
 }: ConversationSidebarProps) {
   if (collapsed) {
-    return <CollapsedConversationSidebar count={conversations.length} onToggle={onToggle} />
+    return <CollapsedConversationSidebar count={conversations.length} runningCount={runningIds.size} onToggle={onToggle} />
   }
   return (
     <aside className="flex h-48 shrink-0 flex-col overflow-hidden rounded-2xl glass-panel lg:h-full lg:w-72 shadow-sm select-none">
-      <ConversationSidebarHeader count={conversations.length} onCreate={onCreate} onToggle={onToggle} />
-      <ConversationList conversations={conversations} activeId={activeId} onSelect={onSelect} onRemove={onRemove} onRename={onRename} />
+      <ConversationSidebarHeader count={conversations.length} runningCount={runningIds.size} onCreate={onCreate} onToggle={onToggle} />
+      <ConversationList conversations={conversations} activeId={activeId} runningIds={runningIds} onSelect={onSelect} onRemove={onRemove} onRename={onRename} />
     </aside>
   )
 }
 
-function CollapsedConversationSidebar({ count, onToggle }: { count: number; onToggle: () => void }) {
+function CollapsedConversationSidebar({ count, runningCount, onToggle }: { count: number; runningCount: number; onToggle: () => void }) {
   return (
     <aside className="flex h-12 shrink-0 overflow-hidden rounded-2xl glass-panel lg:h-full lg:w-14 shadow-sm select-none">
       <button
@@ -57,14 +60,16 @@ function CollapsedConversationSidebar({ count, onToggle }: { count: number; onTo
         title="展开对话历史"
         className="flex h-full w-full items-center justify-center gap-2 text-muted-foreground hover:bg-muted/40 hover:text-foreground lg:flex-col cursor-pointer transition-colors duration-200"
       >
-        <PanelLeftOpen size={15} />
-        <span className="text-[10px] font-bold tracking-wider lg:[writing-mode:vertical-rl] lg:my-2">历史 {count}</span>
+        {runningCount > 0 ? <LoaderCircle size={15} className="animate-spin text-primary" /> : <PanelLeftOpen size={15} />}
+        <span className="text-[10px] font-bold tracking-wider lg:[writing-mode:vertical-rl] lg:my-2">
+          {runningCount > 0 ? `运行 ${runningCount}` : `历史 ${count}`}
+        </span>
       </button>
     </aside>
   )
 }
 
-function ConversationSidebarHeader({ count, onCreate, onToggle }: { count: number; onCreate: () => void; onToggle: () => void }) {
+function ConversationSidebarHeader({ count, runningCount, onCreate, onToggle }: { count: number; runningCount: number; onCreate: () => void; onToggle: () => void }) {
   return (
     <div className="flex items-center justify-between gap-2 border-b border-border/50 px-3.5 py-3 bg-muted/15">
       <div className="min-w-0">
@@ -72,7 +77,9 @@ function ConversationSidebarHeader({ count, onCreate, onToggle }: { count: numbe
           <History size={14} className="text-primary" />
           对话历史
         </div>
-        <p className="mt-0.5 text-[10px] text-muted-foreground font-medium">本地保存 · {count} 个</p>
+        <p className="mt-0.5 text-[10px] text-muted-foreground font-medium">
+          本地保存 · {count} 个{runningCount > 0 ? ` · ${runningCount} 运行中` : ''}
+        </p>
       </div>
       <div className="flex items-center gap-1.5">
         <button type="button" onClick={onToggle} aria-label="收起对话历史" title="收起对话历史" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer transition-colors">
@@ -90,6 +97,7 @@ function ConversationSidebarHeader({ count, onCreate, onToggle }: { count: numbe
 function ConversationList({
   conversations,
   activeId,
+  runningIds,
   onSelect,
   onRemove,
   onRename,
@@ -101,6 +109,7 @@ function ConversationList({
           key={conversation.id}
           conversation={conversation}
           active={conversation.id === activeId}
+          running={runningIds.has(conversation.id)}
           canRemove={conversations.length > 1}
           onSelect={() => onSelect(conversation.id)}
           onRemove={() => onRemove(conversation.id)}
@@ -114,6 +123,7 @@ function ConversationList({
 function ConversationListItem({
   conversation,
   active,
+  running,
   canRemove,
   onSelect,
   onRemove,
@@ -150,7 +160,7 @@ function ConversationListItem({
           onDraft={setDraft}
         />
       ) : (
-        <ConversationSelectButton conversation={conversation} active={active} messageCount={messageCount} onSelect={onSelect} />
+        <ConversationSelectButton conversation={conversation} active={active} running={running} messageCount={messageCount} onSelect={onSelect} />
       )}
       {!editing && <ConversationListItemActions canRemove={canRemove} title={conversation.title} onEdit={() => setEditing(true)} onRemove={onRemove} />}
     </div>
@@ -184,19 +194,24 @@ function ConversationRenameForm(props: {
   )
 }
 
-function ConversationSelectButton({ conversation, active, messageCount, onSelect }: {
+function ConversationSelectButton({ conversation, active, running, messageCount, onSelect }: {
   conversation: ReadingRoomConversation
   active: boolean
+  running: boolean
   messageCount: number
   onSelect: () => void
 }) {
   return (
     <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-2.5 text-left cursor-pointer">
-      <MessageSquareText size={14} className={`mt-0.5 shrink-0 ${active ? 'text-primary' : 'text-muted-foreground/75'}`} />
+      {running
+        ? <LoaderCircle size={14} className="mt-0.5 shrink-0 animate-spin text-primary" />
+        : <MessageSquareText size={14} className={`mt-0.5 shrink-0 ${active ? 'text-primary' : 'text-muted-foreground/75'}`} />}
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-semibold">{conversation.title}</span>
         <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[10px] opacity-75 font-medium">
-          <span className="truncate">{formatConversationDate(conversation.updatedAt)}</span>
+          {running
+            ? <span className="shrink-0 font-semibold text-primary">运行中</span>
+            : <span className="truncate">{formatConversationDate(conversation.updatedAt)}</span>}
           <span>·</span>
           <span className="shrink-0">{messageCount} 条消息</span>
         </span>

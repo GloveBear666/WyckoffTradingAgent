@@ -138,6 +138,7 @@ export async function loadSelfHostSettings(env: Env | undefined, userId = 'selfh
     user_id: userId,
     chat_provider: nonEmptyString(saved.chat_provider) || 'gemini',
     reasoning_effort: nonEmptyString(saved.reasoning_effort) || 'high',
+    tool_reasoning_effort: nonEmptyString(saved.tool_reasoning_effort) || 'medium',
     gemini_api_key: nonEmptyString(saved.gemini_api_key) || env?.GEMINI_API_KEY || '',
     gemini_model: nonEmptyString(saved.gemini_model) || env?.GEMINI_MODEL || 'gemini-2.5-flash',
     gemini_base_url: nonEmptyString(saved.gemini_base_url) || env?.GEMINI_BASE_URL || '',
@@ -202,18 +203,34 @@ function toPosition(row: Record<string, unknown>, prev?: SelfHostPosition): Self
 
 function createSelectQuery(env: Env | undefined, table: string, defaultUserId: string) {
   const filters: Record<string, unknown> = {}
+  const inFilters: Array<[string, readonly unknown[]]> = []
   const gts: Array<[string, number]> = []
   const query = {
     eq(col: string, val: unknown) {
       filters[col] = val
       return query
     },
+    in(col: string, vals: readonly unknown[]) {
+      inFilters.push([col, Array.isArray(vals) ? vals : []])
+      return query
+    },
     gt(col: string, val: number) {
       gts.push([col, Number(val)])
       return query
     },
-    order() { return query },
-    limit() { return query },
+    gte(..._args: unknown[]) { return query },
+    lt(..._args: unknown[]) { return query },
+    lte(..._args: unknown[]) { return query },
+    neq(..._args: unknown[]) { return query },
+    is(..._args: unknown[]) { return query },
+    not(..._args: unknown[]) { return query },
+    ilike(..._args: unknown[]) { return query },
+    like(..._args: unknown[]) { return query },
+    or(..._args: unknown[]) { return query },
+    contains(..._args: unknown[]) { return query },
+    range(..._args: unknown[]) { return query },
+    order(..._args: unknown[]) { return query },
+    limit(..._args: unknown[]) { return query },
     async single() {
       const uid = userIdFromFilter(filters, defaultUserId)
       if (table === 'user_settings') {
@@ -237,6 +254,7 @@ function createSelectQuery(env: Env | undefined, table: string, defaultUserId: s
           const p = await loadSelfHostPortfolio(env, userIdFromFilter(filters, defaultUserId))
           const rows = p.positions.filter((pos) => {
             if (typeof filters.code === 'string' && pos.code !== filters.code) return false
+            if (!inFilters.every(([col, vals]) => vals.includes((pos as unknown as Record<string, unknown>)[col]))) return false
             return gts.every(([col, min]) => Number((pos as unknown as Record<string, unknown>)[col] ?? 0) > min)
           })
           return { data: rows, error: null }

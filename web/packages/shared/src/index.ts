@@ -12,14 +12,16 @@ export {
   PROVIDER_DEFAULT_MODELS,
   PROVIDER_PRESET_MODELS,
   REASONING_EFFORTS,
+  TOOL_REASONING_EFFORTS,
   TABLE_NAMES,
   geminiThinkingBody,
   isAllowedModelBaseUrl,
   isGeminiThinkingModel,
   isOfficialGemini,
   isSafeProviderBaseUrl,
+  resolveToolReasoningEffort,
 } from './constants'
-export type { Provider, ReasoningEffort } from './constants'
+export type { Provider, ReasoningEffort, ToolReasoningEffort } from './constants'
 export {
   PLANET_MEMBERSHIP_TIME_ZONE,
   isPlanetMembershipActive,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { resolveToolReasoningEffort } from '@wyckoff/shared'
 import {
   deepSeekResponsesBaseUrl,
   patchDeepSeekApiBody,
@@ -147,5 +148,30 @@ describe('resolveChatLanguageModel', () => {
 
     expect(resolved.transport).toBe('chat')
     expect(resolved.providerTools).toEqual({})
+  })
+
+  it('separates main and nested Gemini models when a dedicated nested fetch is provided', () => {
+    const mainFetch: typeof globalThis.fetch = async (...args) => globalThis.fetch(...args)
+    const nestedFetch: typeof globalThis.fetch = async (...args) => globalThis.fetch(...args)
+    const resolved = resolveChatLanguageModel(
+      {
+        provider: 'gemini',
+        model: 'gemini-4-helium',
+        api_key: 'test-key',
+        base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      },
+      mainFetch,
+      nestedFetch,
+    )
+
+    expect(resolved.transport).toBe('chat')
+    expect(resolved.model).not.toBe(resolved.nestedModel)
+  })
+
+  it('resolves tool reasoning effort from inherit or explicit override', () => {
+    expect(resolveToolReasoningEffort('inherit', 'max')).toBe('max')
+    expect(resolveToolReasoningEffort(undefined, 'high')).toBe('high')
+    expect(resolveToolReasoningEffort('low', 'max')).toBe('low')
+    expect(resolveToolReasoningEffort('medium', 'max')).toBe('medium')
   })
 })

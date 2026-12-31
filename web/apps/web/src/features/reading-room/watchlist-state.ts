@@ -1,9 +1,63 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { PinStockInput, WatchItem } from './types'
+import { isCnAshareSymbol, isSupportedKlineCode, marketWatchSymbol, normalizeTradingViewSymbol } from '@wyckoff/shared'
+import { matchesSelectedQuery } from '@/components/stock-search-box'
+import { resolveStockQuery, type StockSearchResult } from '@/lib/market-search'
+import { isFiniteNumber } from '@/lib/format'
+import type { MarketWatchQuote, MarketWatchSnapshot, PinStockInput, WatchItem } from './types'
 import { asRecord, normalizeStockCode, nullableNumber, sanitizeText } from './utils'
 
-const WATCHLIST_LIMIT = 18
+export const WATCHLIST_LIMIT = 18
 const WATCHLIST_STORAGE_VERSION = 'reading-room-watchlist-v1'
+
+export type ManualWatchResolution =
+  | { ok: true; code: string; name: string }
+  | { ok: false; error: string }
+
+export async function resolveManualWatchTarget(
+  rawInput: string,
+  selectedStock: StockSearchResult | null,
+  lookup: (query: string) => Promise<StockSearchResult | null> = resolveStockQuery,
+): Promise<ManualWatchResolution> {
+  const query = rawInput.trim()
+  if (!query) return { ok: false, error: '请输入美股或加密货币代码' }
+  if (selectedStock && matchesSelectedQuery(query, selectedStock, 'analysis')) {
+    return { ok: true, code: selectedStock.analysisCode, name: selectedStock.name }
+  }
+  if (isCnAshareSymbol(query)) {
+    return { ok: false, error: '当前仅支持美股与加密货币，不支持 A 股或港股代码' }
+  }
+  if (query.includes(':') && isSupportedKlineCode(query)) {
+    return { ok: true, code: normalizeTradingViewSymbol(query), name: '' }
+  }
+  const matched = await lookup(query).catch(() => null)
+  if (matched) return { ok: true, code: matched.analysisCode, name: matched.name }
+  if (isSupportedKlineCode(query)) return { ok: true, code: normalizeTradingViewSymbol(query), name: '' }
+  return { ok: false, error: '未找到支持的美股或加密货币标的，请从下拉建议选择或输入有效代码（如 AAPL、BTCUSDT）' }
+}
+
+export function upsertWatchItem(current: WatchItem[], item: PinStockInput, now = new Date().toISOString()): WatchItem[] {
+  const code = normalizeStockCode(item.code)
+  if (!code) return current
+  const targetSymbol = marketWatchSymbol(code)
+  const matches = (entry: WatchItem) => entry.code === code || marketWatchSymbol(entry.code) === targetSymbol
+  const existing = current.find(matches)
+  const nextItem: WatchItem = {
+    id: `watch-${code}`,
+    code,
+    name: sanitizeText(item.name) || existing?.name || '',
+    reason: sanitizeText(item.reason) || existing?.reason || '读盘室观察',
+    source: sanitizeText(item.source) || existing?.source || '读盘室',
+    trigger: sanitizeText(item.trigger) || existing?.trigger || '等放量突破或回踩确认',
+    invalidation: sanitizeText(item.invalidation) || existing?.invalidation || '跌破关键支撑或证据消失',
+    addedAt: existing?.addedAt || now,
+    updatedAt: now,
+    score: item.score ?? existing?.score ?? null,
+    changePct: item.changePct ?? existing?.changePct ?? null,
+    phase: sanitizeText(item.phase) || existing?.phase || null,
+    action: sanitizeText(item.action) || existing?.action || null,
+  }
+  return [nextItem, ...current.filter((entry) => !matches(entry))].slice(0, WATCHLIST_LIMIT)
+}
 
 export interface ReadingRoomWatchlist {
   items: WatchItem[]
@@ -27,28 +81,7 @@ export function useReadingRoomWatchlist(userId: string | undefined): ReadingRoom
   }, [items, loadedKey, storageKey])
 
   const add = useCallback((item: PinStockInput) => {
-    const code = normalizeStockCode(item.code)
-    if (!code) return
-    const now = new Date().toISOString()
-    setItems((current) => {
-      const existing = current.find((entry) => entry.code === code)
-      const nextItem: WatchItem = {
-        id: existing?.id || `watch-${code}`,
-        code,
-        name: sanitizeText(item.name) || existing?.name || '',
-        reason: item.reason || existing?.reason || '读盘室观察',
-        source: item.source || existing?.source || '读盘室',
-        trigger: sanitizeText(item.trigger) || existing?.trigger || '等放量突破或回踩确认',
-        invalidation: sanitizeText(item.invalidation) || existing?.invalidation || '跌破关键支撑或证据消失',
-        addedAt: existing?.addedAt || now,
-        updatedAt: now,
-        score: item.score ?? existing?.score ?? null,
-        changePct: item.changePct ?? existing?.changePct ?? null,
-        phase: sanitizeText(item.phase) || existing?.phase || null,
-        action: sanitizeText(item.action) || existing?.action || null,
-      }
-      return [nextItem, ...current.filter((entry) => entry.code !== code)].slice(0, WATCHLIST_LIMIT)
-    })
+    setItems((current) => upsertWatchItem(current, item))
   }, [])
 
   const remove = useCallback((code: string) => {
@@ -102,4 +135,64 @@ function normalizeWatchItem(value: unknown): WatchItem | null {
     phase: sanitizeText(item.phase) || null,
     action: sanitizeText(item.action) || null,
   }
+}
+
+export function findWatchQuote(code: string, snapshot: MarketWatchSnapshot | null): MarketWatchQuote | null {
+  if (!snapshot) return null
+  const normalized = normalizeStockCode(code)
+  const targetSymbol = marketWatchSymbol(normalized)
+  return snapshot.quotes.find((quote) => normalizeStockCode(quote.requestedCode) === normalized)
+    || snapshot.quotes.find((quote) => normalizeStockCode(quote.symbol) === targetSymbol)
+    || null
+}
+
+export function formatWatchPrice(price: number | null | undefined, code: string): string {
+  if (!isFiniteNumber(price)) return '暂无报价'
+  const prefix = /^\d{6}(?:\.(?:SH|SZ|BJ))?$/.test(code) ? '¥' : ''
+  const abs = Math.abs(price)
+  if (abs === 0) return `${prefix}0.00`
+  if (abs < 0.01) return `${prefix}${price.toFixed(8).replace(/0+$/, '').replace(/\.$/, '')}`
+  if (abs < 1) return `${prefix}${price.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')}`
+  return `${prefix}${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+export function formatWatchVolume(volume: number | null | undefined): string {
+  if (!isFiniteNumber(volume)) return '--'
+  return volume.toLocaleString('en-US', { maximumFractionDigits: 2 })
+}
+
+export function formatWatchTimestamp(value: string | null | undefined, fallback = '时间未知'): string {
+  if (!value) return fallback
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+export interface WatchlistQuoteSummary {
+  readyCount: number
+  upCount: number
+  downCount: number
+  flatCount: number
+  basis: 'live' | 'snapshot' | 'none'
+}
+
+export function summarizeWatchlistQuotes(items: WatchItem[], snapshot: MarketWatchSnapshot | null): WatchlistQuoteSummary {
+  const readyCount = snapshot
+    ? snapshot.quotes.filter((quote) => isFiniteNumber(quote.price) || isFiniteNumber(quote.changePct)).length
+    : 0
+  const hasLiveChanges = Boolean(snapshot?.state === 'ready' && items.some((item) => isFiniteNumber(findWatchQuote(item.code, snapshot)?.changePct)))
+  const hasSnapshotChanges = items.some((item) => isFiniteNumber(item.changePct))
+  const basis: WatchlistQuoteSummary['basis'] = hasLiveChanges ? 'live' : hasSnapshotChanges ? 'snapshot' : 'none'
+  let upCount = 0
+  let downCount = 0
+  let flatCount = 0
+  for (const item of items) {
+    const value = basis === 'live' ? findWatchQuote(item.code, snapshot)?.changePct : basis === 'snapshot' ? item.changePct : null
+    if (!isFiniteNumber(value)) continue
+    if (value > 0) upCount += 1
+    else if (value < 0) downCount += 1
+    else flatCount += 1
+  }
+  return { readyCount, upCount, downCount, flatCount, basis }
 }
