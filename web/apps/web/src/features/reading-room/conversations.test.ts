@@ -1,6 +1,11 @@
 import type { UIMessage } from 'ai'
 import { describe, expect, it } from 'vitest'
-import { preferStoredTerminalToolOutputs, replaceConversationToolOutput } from './conversations'
+import {
+  appendConversationWithEviction,
+  preferStoredTerminalToolOutputs,
+  replaceConversationToolOutput,
+  type ReadingRoomConversation,
+} from './conversations'
 
 const queuedOutput = {
   id: 'run-1',
@@ -92,5 +97,34 @@ describe('conversation sandbox result recovery', () => {
     expect(updated).toHaveLength(duplicated.length)
     expect(updated[0]?.parts[0]).toMatchObject({ output: queuedOutput })
     expect(updated[1]?.parts[0]).toMatchObject({ output: completedOutput })
+  })
+})
+
+function makeConversation(id: string): ReadingRoomConversation {
+  const now = '2026-07-25T00:00:00.000Z'
+  return { id, title: id, createdAt: now, updatedAt: now, messages: [] }
+}
+
+describe('appendConversationWithEviction', () => {
+  it('evicts the oldest idle conversation instead of a running one', () => {
+    const existing = Array.from({ length: 12 }, (_, index) => makeConversation(`c-${index + 1}`))
+    const protectedIds = new Set(['c-12', 'c-11'])
+    const next = appendConversationWithEviction(existing, makeConversation('c-new'), protectedIds)
+
+    expect(next).toHaveLength(12)
+    expect(next[0]?.id).toBe('c-new')
+    expect(next.some((item) => item.id === 'c-12')).toBe(true)
+    expect(next.some((item) => item.id === 'c-11')).toBe(true)
+    expect(next.some((item) => item.id === 'c-10')).toBe(false)
+  })
+
+  it('falls back to evicting the oldest conversation when every existing one is running', () => {
+    const existing = Array.from({ length: 12 }, (_, index) => makeConversation(`c-${index + 1}`))
+    const protectedIds = new Set(existing.map((item) => item.id))
+    const next = appendConversationWithEviction(existing, makeConversation('c-new'), protectedIds)
+
+    expect(next).toHaveLength(12)
+    expect(next[0]?.id).toBe('c-new')
+    expect(next.some((item) => item.id === 'c-12')).toBe(false)
   })
 })

@@ -1391,12 +1391,12 @@ export async function execStrategyDecision(deps: ToolDeps, userId: string, model
   }
 
   const posInfo = positions.map(p =>
-    `${p.code} ${p.name} | ${p.shares}股 成本¥${p.cost_price}${p.stop_loss ? ` 止损¥${p.stop_loss}` : ''}`
+    `${p.code} ${p.name} | ${p.shares}股/枚 成本$${p.cost_price}${p.stop_loss ? ` 止损$${p.stop_loss}` : ''}`
   ).join('\n')
 
   const marketInfo = signal
     ? `大盘状态: ${signal.benchmark_regime || '未知'}, 上证: ${signal.main_index_close || '--'}, A50涨幅: ${signal.a50_pct_chg || '--'}%, VIX: ${signal.vix_close || '--'}`
-    : '暂无市场数据'
+    : await execMarketOverview(deps)
   const policyInfo = formatStrategyPolicyDigest(strategyPolicy)
   const sysPrompt = '你是威科夫大师。基于用户的持仓和当前市场环境，为每只持仓股给出操作建议（买入加仓/持有/减仓/卖出），并给出整体仓位管理建议。按结构化 schema 输出，必须附带风险提示。'
   const userPrompt = `当前持仓:\n${posInfo}\n\n市场环境:\n${marketInfo}\n\n策略治理:\n${policyInfo}`

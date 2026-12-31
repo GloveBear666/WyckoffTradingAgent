@@ -138,6 +138,7 @@ export async function loadSelfHostSettings(env: Env | undefined, userId = 'selfh
     user_id: userId,
     chat_provider: nonEmptyString(saved.chat_provider) || 'gemini',
     reasoning_effort: nonEmptyString(saved.reasoning_effort) || 'high',
+    tool_reasoning_effort: nonEmptyString(saved.tool_reasoning_effort) || 'medium',
     gemini_api_key: nonEmptyString(saved.gemini_api_key) || env?.GEMINI_API_KEY || '',
     gemini_model: nonEmptyString(saved.gemini_model) || env?.GEMINI_MODEL || 'gemini-2.5-flash',
     gemini_base_url: nonEmptyString(saved.gemini_base_url) || env?.GEMINI_BASE_URL || '',
@@ -209,8 +210,8 @@ function createSelectQuery(env: Env | undefined, table: string, defaultUserId: s
       filters[col] = val
       return query
     },
-    in(col: string, values: unknown[]) {
-      ins.push([col, new Set(values)])
+    in(col: string, values: readonly unknown[]) {
+      ins.push([col, new Set(Array.isArray(values) ? values : [])])
       return query
     },
     gt(col: string, val: number) {

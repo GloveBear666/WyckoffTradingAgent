@@ -65,6 +65,7 @@ export function deepSeekResponsesBaseUrl(chatBaseUrl: string): string {
 export function resolveChatLanguageModel(
   config: ChatLanguageModelConfig,
   fetchImpl: typeof globalThis.fetch,
+  nestedFetchImpl: typeof globalThis.fetch = fetchImpl,
 ): ResolvedChatLanguageModel {
   if (config.protocol === 'anthropic') {
     const provider = createAnthropic({ apiKey: config.api_key, baseURL: config.base_url, fetch: fetchImpl })
@@ -78,9 +79,12 @@ export function resolveChatLanguageModel(
       baseURL: config.base_url,
       fetch: fetchImpl,
     })
+    const museNestedProvider = nestedFetchImpl === fetchImpl
+      ? provider
+      : createOpenAI({ apiKey: config.api_key, baseURL: config.base_url, fetch: nestedFetchImpl })
     return {
       model: provider.responses(config.model),
-      nestedModel: provider.chat(config.model),
+      nestedModel: museNestedProvider.chat(config.model),
       providerTools: {},
       transport: 'responses',
       maxOutputTokens: MUSE_AGENT_MAX_OUTPUT_TOKENS,
@@ -92,12 +96,15 @@ export function resolveChatLanguageModel(
   const nestedProvider = createOpenAI({
     apiKey: config.api_key,
     baseURL: config.base_url,
-    fetch: fetchImpl,
+    fetch: nestedFetchImpl,
   })
   const nestedModel = nestedProvider.chat(modelName)
   if (isOfficialGemini(config.provider, modelName, config.base_url)) {
+    const mainProvider = nestedFetchImpl === fetchImpl
+      ? nestedProvider
+      : createOpenAI({ apiKey: config.api_key, baseURL: config.base_url, fetch: fetchImpl })
     return {
-      model: nestedModel,
+      model: mainProvider.chat(modelName),
       nestedModel,
       providerTools: {},
       transport: 'chat',

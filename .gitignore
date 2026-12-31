@@ -104,6 +104,7 @@ analysis/
 test-results/
 .traces/
 wiki_repo_new/
+graphify-out/
 
 # Electron 桌面端依赖
 desktop/node_modules/

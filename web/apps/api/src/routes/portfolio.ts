@@ -64,16 +64,22 @@ portfolioRoutes.put('/', async (c) => {
 
   if (isSelfHostMode(c.env)) {
     let totalEquity: number | null = body.data.free_cash
+    let valuationWarning: string | undefined
     try {
       const codes = body.data.positions.map((p) => p.code)
       const quotes = codes.length ? await fetchTradingViewQuotes(codes) : {}
       let mv = 0
+      const missingQuotes: string[] = []
       for (const pos of body.data.positions) {
         const tvSym = normalizeTradingViewSymbol(pos.code)
-        const price = quotes[tvSym]?.close ?? pos.cost_price
-        mv += price * pos.shares
+        const quotePrice = quotes[tvSym]?.close
+        if (quotePrice == null) missingQuotes.push(pos.code)
+        mv += (quotePrice ?? pos.cost_price) * pos.shares
       }
       totalEquity = Number((body.data.free_cash + mv).toFixed(2))
+      if (missingQuotes.length > 0) {
+        valuationWarning = `未匹配到 TradingView 实时报价：${missingQuotes.join('、')}（已暂按成本价估值，请确认第 1 列填写的是股票代码如 GOOGL/NVDA，而非公司名称）`
+      }
     } catch {
       totalEquity = null
     }
@@ -83,7 +89,7 @@ portfolioRoutes.put('/', async (c) => {
       valuation_updated_at: new Date().toISOString(),
       positions: body.data.positions,
     })
-    return c.json(saved)
+    return c.json(valuationWarning ? { ...saved, valuation_warning: valuationWarning } : saved)
   }
 
   const supabase = createUserSupabase(c.env, auth.accessToken)

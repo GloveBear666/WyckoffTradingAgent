@@ -162,6 +162,18 @@ export const PROVIDER_PRESET_MODELS: Record<Provider, readonly string[]> = {
 export const REASONING_EFFORTS = ['low', 'medium', 'high', 'max'] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 
+export const TOOL_REASONING_EFFORTS = ['inherit', 'low', 'medium', 'high', 'max'] as const
+export type ToolReasoningEffort = (typeof TOOL_REASONING_EFFORTS)[number]
+
+export function resolveToolReasoningEffort(
+  toolEffort: string | undefined,
+  mainEffort: ReasoningEffort = 'high',
+): ReasoningEffort {
+  const raw = String(toolEffort || '').trim().toLowerCase()
+  if ((REASONING_EFFORTS as readonly string[]).includes(raw)) return raw as ReasoningEffort
+  return mainEffort
+}
+
 export const GEMINI_OFFICIAL_ORIGIN = 'https://generativelanguage.googleapis.com'
 export const GEMINI_CONTEXT_WINDOW = 1_048_576
 export const GEMINI_REPORT_MAX_OUTPUT_TOKENS = 32_768

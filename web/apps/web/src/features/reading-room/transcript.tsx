@@ -22,6 +22,7 @@ interface ChatMessagesProps {
   queuedMessages: QueuedMessage[]
   conversations: ReadingRoomConversation[]
   activeConversationId: string
+  runningIds: ReadonlySet<string>
   runRecords: RunRecord[]
   scrollRef: RefObject<HTMLDivElement | null>
   watchlist: WatchItem[]
@@ -96,6 +97,7 @@ function ChatConversationSidebar({ props }: { props: ChatMessagesProps }) {
     <ConversationSidebar
       conversations={props.conversations}
       activeId={props.activeConversationId}
+      runningIds={props.runningIds}
       collapsed={props.sidebarCollapsed}
       onCreate={props.onNewConversation}
       onToggle={props.onToggleSidebar}
@@ -159,8 +161,8 @@ function ReadingRoomMainContent({
   }
   if (activeTab === 'watchlist') {
     return (
-      <div className="mx-auto w-full max-w-5xl px-2 py-1 animate-fade-in-up">
-        <WatchlistPanelView watchlist={watchlist} marketWatch={marketWatch} onRemove={onRemoveWatchItem} onStart={onStart} />
+      <div className="mx-auto flex min-h-full w-full max-w-[1600px] flex-col animate-fade-in-up">
+        <WatchlistPanelView watchlist={watchlist} marketWatch={marketWatch} onAdd={onPinStock} onRemove={onRemoveWatchItem} onStart={onStart} />
       </div>
     )
   }

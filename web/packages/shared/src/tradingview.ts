@@ -198,7 +198,7 @@ function extractTvBars(pkt: Record<string, unknown>): number[][] {
   for (const series of Object.values(params[1] as Record<string, unknown>)) {
     if (series && typeof series === 'object' && Array.isArray((series as { s?: unknown }).s)) {
       const items = (series as { s: Array<{ v?: unknown }> }).s
-      const rows = items.map((it) => it?.v).filter((v): v is number[] => Array.isArray(v) && v.length >= 6)
+      const rows = items.map((it) => it?.v).filter((v): v is number[] => Array.isArray(v) && v.length >= 5)
       if (rows.length > 0) return rows
     }
   }
@@ -210,7 +210,9 @@ function formatTvBars(rows: number[][], intraday: boolean): TradingViewBar[] {
   const out: TradingViewBar[] = []
   let prevClose: number | null = null
   for (const row of sorted) {
-    const ts = Number(row[0]), open = Number(row[1]), high = Number(row[2]), low = Number(row[3]), close = Number(row[4]), volume = Number(row[5])
+    const ts = Number(row[0]), open = Number(row[1]), high = Number(row[2]), low = Number(row[3]), close = Number(row[4])
+    const rawVol = Number(row[5] ?? 0)
+    const volume = Number.isFinite(rawVol) ? rawVol : 0
     if (!Number.isFinite(close) || close <= 0) continue
     const iso = new Date(ts * 1000).toISOString()
     const date = intraday ? iso.slice(0, 19).replace('T', ' ') : iso.slice(0, 10)
@@ -277,7 +279,7 @@ export async function fetchTradingViewBars(opts: {
         let pkt: Record<string, unknown>
         try { pkt = JSON.parse(frame) as Record<string, unknown> } catch { continue }
         if (pkt.m === 'symbol_error') {
-          finish(() => reject(new Error(`TradingView 标的无效或无权限: ${tvSymbol}`)))
+          finish(() => reject(new Error(`TradingView 标的无效: ${tvSymbol}（请填写股票代码如 GOOGL/NVDA 而非公司名称；若为付费交易所标的请检查订阅权限）`)))
           return
         }
         const rows = extractTvBars(pkt)

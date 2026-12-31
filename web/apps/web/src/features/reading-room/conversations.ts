@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import type { UIMessage } from 'ai'
 import { removeSupersededToolApprovals } from '@wyckoff/shared'
 import { assistantText, isToolPart, messageText, type MessagePart } from './messages'
@@ -21,129 +21,108 @@ export interface ReadingRoomConversation {
 export interface ReadingRoomConversations {
   items: ReadingRoomConversation[]
   activeId: string
-  create: () => void
+  storageKey: string
+  create: (protectedIds?: ReadonlySet<string>) => ReadingRoomConversation
   select: (id: string) => void
   remove: (id: string) => void
   rename: (id: string, title: string) => void
+  updateMessages: (conversationId: string, messages: UIMessage[]) => void
   replaceToolOutput: (conversationId: string, toolCallId: string, output: unknown) => void
 }
 
 type SetConversations = React.Dispatch<React.SetStateAction<ReadingRoomConversation[]>>
-type SkipSaveRef = React.MutableRefObject<boolean>
 
-export function useReadingRoomConversations(
-  userId: string | undefined,
-  messages: UIMessage[],
-  setMessages: (messages: UIMessage[]) => void,
-): ReadingRoomConversations {
+export function useReadingRoomConversations(userId: string | undefined): ReadingRoomConversations {
   const storageKey = useMemo(() => conversationStorageKey(userId), [userId])
   const [items, setItems] = React.useState<ReadingRoomConversation[]>([])
   const [activeId, setActiveId] = React.useState('')
-  const [loadedKey, setLoadedKey] = React.useState('')
-  const skipNextSaveRef = useRef(false)
 
-  useConversationLoader(storageKey, setItems, setActiveId, setMessages, setLoadedKey, skipNextSaveRef)
-  useConversationSaver(storageKey, loadedKey, activeId, messages, setItems, skipNextSaveRef)
-  const create = useCreateConversationAction(storageKey, setItems, setActiveId, setMessages, skipNextSaveRef)
-  const select = useSelectConversationAction(items, setActiveId, setMessages, skipNextSaveRef)
-  const remove = useRemoveConversationAction(storageKey, activeId, setItems, setActiveId, setMessages, skipNextSaveRef)
+  useConversationLoader(storageKey, setItems, setActiveId)
+  const create = useCreateConversationAction(storageKey, setItems, setActiveId)
+  const select = useSelectConversationAction(items, setActiveId)
+  const remove = useRemoveConversationAction(storageKey, items, activeId, setItems, setActiveId)
   const rename = useRenameConversationAction(storageKey, setItems)
+  const updateMessages = useUpdateConversationMessages(storageKey, setItems)
   const replaceToolOutput = useReplaceToolOutput(storageKey, setItems)
 
-  return useMemo(() => ({ items, activeId, create, select, remove, rename, replaceToolOutput }), [activeId, create, items, remove, rename, replaceToolOutput, select])
+  return useMemo(
+    () => ({ items, activeId, storageKey, create, select, remove, rename, updateMessages, replaceToolOutput }),
+    [activeId, create, items, remove, rename, replaceToolOutput, select, storageKey, updateMessages],
+  )
 }
 
 function useConversationLoader(
   storageKey: string,
   setItems: SetConversations,
   setActiveId: (id: string) => void,
-  setMessages: (messages: UIMessage[]) => void,
-  setLoadedKey: (key: string) => void,
-  skipNextSaveRef: SkipSaveRef,
 ) {
   useEffect(() => {
     const loaded = readConversations(storageKey)
     const next = loaded.length > 0 ? loaded : [createConversation()]
-    activateConversation(next[0] || createConversation(), setActiveId, setMessages, skipNextSaveRef)
     setItems(next)
-    setLoadedKey(storageKey)
-  }, [setActiveId, setItems, setLoadedKey, setMessages, skipNextSaveRef, storageKey])
+    setActiveId(next[0]!.id)
+  }, [setActiveId, setItems, storageKey])
 }
 
-function useConversationSaver(
-  storageKey: string,
-  loadedKey: string,
-  activeId: string,
-  messages: UIMessage[],
-  setItems: SetConversations,
-  skipNextSaveRef: SkipSaveRef,
-) {
-  useEffect(() => {
-    if (loadedKey !== storageKey || !activeId) return
-    if (skipNextSaveRef.current) {
-      skipNextSaveRef.current = false
-      return
-    }
+function useUpdateConversationMessages(storageKey: string, setItems: SetConversations) {
+  return useCallback((conversationId: string, messages: UIMessage[]) => {
     setItems((current) => {
+      let changed = false
       const next = current.map((conversation) => {
-        if (conversation.id !== activeId) return conversation
+        if (conversation.id !== conversationId) return conversation
         // Live chat can lag behind replaceToolOutput after a mid-flight switch; keep
         // already-terminal sandbox outputs from the stored copy instead of clobbering them.
         const merged = preferStoredTerminalToolOutputs(messages, conversation.messages)
+        if (merged === conversation.messages) return conversation
+        if (merged.length === 0 && conversation.messages.length === 0) return conversation
+        changed = true
         return updateConversationMessages(conversation, merged)
       })
-      writeConversations(storageKey, next)
-      return next
+      if (changed) writeConversations(storageKey, next)
+      return changed ? next : current
     })
-  }, [activeId, loadedKey, messages, setItems, skipNextSaveRef, storageKey])
+  }, [setItems, storageKey])
 }
 
 function useCreateConversationAction(
   storageKey: string,
   setItems: SetConversations,
   setActiveId: (id: string) => void,
-  setMessages: (messages: UIMessage[]) => void,
-  skipNextSaveRef: SkipSaveRef,
 ) {
-  return useCallback(() => {
+  return useCallback((protectedIds?: ReadonlySet<string>) => {
     const conversation = createConversation()
     setItems((current) => {
-      const next = [conversation, ...current].slice(0, CONVERSATION_LIMIT)
+      const next = appendConversationWithEviction(current, conversation, protectedIds)
       writeConversations(storageKey, next)
       return next
     })
-    activateConversation({ ...conversation, messages: [] }, setActiveId, setMessages, skipNextSaveRef)
-  }, [setActiveId, setItems, setMessages, skipNextSaveRef, storageKey])
+    setActiveId(conversation.id)
+    return conversation
+  }, [setActiveId, setItems, storageKey])
 }
 
 function useSelectConversationAction(
   items: ReadingRoomConversation[],
   setActiveId: (id: string) => void,
-  setMessages: (messages: UIMessage[]) => void,
-  skipNextSaveRef: SkipSaveRef,
 ) {
   return useCallback((id: string) => {
-    const conversation = items.find((item) => item.id === id)
-    if (conversation) activateConversation(conversation, setActiveId, setMessages, skipNextSaveRef)
-  }, [items, setActiveId, setMessages, skipNextSaveRef])
+    if (items.some((item) => item.id === id)) setActiveId(id)
+  }, [items, setActiveId])
 }
 
 function useRemoveConversationAction(
   storageKey: string,
+  items: ReadingRoomConversation[],
   activeId: string,
   setItems: SetConversations,
   setActiveId: (id: string) => void,
-  setMessages: (messages: UIMessage[]) => void,
-  skipNextSaveRef: SkipSaveRef,
 ) {
   return useCallback((id: string) => {
-    setItems((current) => {
-      const { active, next } = removeConversation(current, id, activeId)
-      activateConversation(active, setActiveId, setMessages, skipNextSaveRef)
-      writeConversations(storageKey, next)
-      return next
-    })
-  }, [activeId, setActiveId, setItems, setMessages, skipNextSaveRef, storageKey])
+    const { active, next } = removeConversation(items, id, activeId)
+    setItems(next)
+    if (id === activeId) setActiveId(active.id)
+    writeConversations(storageKey, next)
+  }, [activeId, items, setActiveId, setItems, storageKey])
 }
 
 function useRenameConversationAction(storageKey: string, setItems: SetConversations) {
@@ -175,15 +154,23 @@ function useReplaceToolOutput(storageKey: string, setItems: SetConversations) {
   }, [setItems, storageKey])
 }
 
-function activateConversation(
+export function appendConversationWithEviction(
+  current: ReadingRoomConversation[],
   conversation: ReadingRoomConversation,
-  setActiveId: (id: string) => void,
-  setMessages: (messages: UIMessage[]) => void,
-  skipNextSaveRef: SkipSaveRef,
-) {
-  setActiveId(conversation.id)
-  skipNextSaveRef.current = true
-  setMessages(conversation.messages)
+  protectedIds: ReadonlySet<string> = new Set(),
+): ReadingRoomConversation[] {
+  const next = [conversation, ...current]
+  while (next.length > CONVERSATION_LIMIT) {
+    let evictIndex = -1
+    for (let index = next.length - 1; index >= 1; index -= 1) {
+      if (!protectedIds.has(next[index]!.id)) {
+        evictIndex = index
+        break
+      }
+    }
+    next.splice(evictIndex >= 0 ? evictIndex : next.length - 1, 1)
+  }
+  return next
 }
 
 function conversationStorageKey(userId: string | undefined): string {

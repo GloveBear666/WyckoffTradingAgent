@@ -21,8 +21,13 @@ describe('selfhost-store', () => {
     })
     const loaded = await loadSelfHostSettings(env, 'selfhost-local')
     expect(loaded.reasoning_effort).toBe('max')
+    expect(loaded.tool_reasoning_effort).toBe('medium')
     expect(loaded.gemini_api_key).toBe('env-gemini-key')
     expect(loaded.tradingview_session_id).toBe('env-tv-sid')
+
+    await saveSelfHostSettings(env, 'selfhost-local', { tool_reasoning_effort: 'inherit' })
+    const updated = await loadSelfHostSettings(env, 'selfhost-local')
+    expect(updated.tool_reasoning_effort).toBe('inherit')
   })
 
   it('supports insert, update, gt select, and delete on createSelfHostDbAdapter', async () => {
@@ -71,7 +76,7 @@ describe('selfhost-store', () => {
     expect(afterDelete.positions).toHaveLength(0)
   })
 
-  it('supports chaining .in() across portfolio_positions and missing historical tables', async () => {
+  it('supports .in() and chained filters across portfolio_positions and missing historical tables', async () => {
     const env = { SELFHOST_MODE: 'true' }
     const db = createSelfHostDbAdapter(env, 'selfhost-local')
 
@@ -112,12 +117,12 @@ describe('selfhost-store', () => {
     const none = await db.from('portfolio_positions').select('code').in('code', [])
     expect(none.data).toEqual([])
 
-    const signalPending = await db
+    const emptySignals = await db
       .from('signal_pending')
       .select('code,status')
       .in('status', ['pending', 'survived', 'confirmed'])
       .order('signal_date', { ascending: false })
       .limit(20)
-    expect(signalPending).toEqual({ data: [], error: null })
+    expect(emptySignals).toEqual({ data: [], error: null })
   })
 })

@@ -1,46 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
+import { useChat } from '@ai-sdk/react'
 import { useAuthStore } from '@/stores/auth'
 import { usePreferences } from '@/lib/preferences'
 import {
   CONVERSATION_SIDEBAR_STORAGE_KEY,
-  useAutoScroll,
+  isChatStatusLoading,
   useAgentRunInterpretation,
-  useChatConfig,
-  useMessageQueue,
   useAgentRunPolling,
+  useAutoScroll,
+  useChatConfig,
   useReadingRoomActions,
-  useReadingRoomChat,
+  useReadingRoomChats,
   useSubmitHandler,
 } from '@/features/reading-room/chat-state'
 import { useReadingRoomConversations } from '@/features/reading-room/conversations'
 import { ChatHeader } from '@/features/reading-room/header'
 import { buildRunRecords } from '@/features/reading-room/run-records'
 import { ChatMessages, ErrorBanner } from '@/features/reading-room/transcript'
-import type { ChatRunEvent, ChatRunStatus, LlmUsageMetrics, MarketWatchSnapshot, ReadingRoomTab, RunCheckpoint, WatchItem } from '@/features/reading-room/types'
+import type { MarketWatchSnapshot, ReadingRoomTab, WatchItem } from '@/features/reading-room/types'
 import { readBooleanStorage } from '@/features/reading-room/utils'
-import { appendRunEvent, clearRunCheckpoint, finishRun, readRunCheckpoint } from '@/features/reading-room/run-ledger'
 import { readMarketWatchCache, writeMarketWatchCache } from '@/features/reading-room/market-watch-cache'
 import { useReadingRoomWatchlist } from '@/features/reading-room/watchlist-state'
 
 const ACTIVE_TAB_SESSION_KEY = 'wyckoff:reading-room-active-tab-v1'
-
-function useRunLedger() {
-  const activeConversationRef = useRef('')
-  const [runCheckpoint, setRunCheckpoint] = useState<RunCheckpoint | null>(null)
-  const onRunEvent = useCallback((event: ChatRunEvent) => {
-    const conversationId = activeConversationRef.current
-    if (conversationId) setRunCheckpoint(appendRunEvent(conversationId, event))
-  }, [])
-  const finish = useCallback((status: 'completed' | 'interrupted') => {
-    const conversationId = activeConversationRef.current
-    if (conversationId) setRunCheckpoint(finishRun(conversationId, status))
-  }, [])
-  const onRunFinish = useCallback(() => finish('completed'), [finish])
-  const onRunError = useCallback(() => finish('interrupted'), [finish])
-  const onRunInterrupted = onRunError
-  return { activeConversationRef, runCheckpoint, setRunCheckpoint, onRunEvent, onRunFinish, onRunError, onRunInterrupted }
-}
 
 function useMarketWatch(userId: string | undefined, items: WatchItem[]) {
   const [marketWatch, setMarketWatch] = useState<MarketWatchSnapshot | null>(null)
@@ -70,78 +53,53 @@ export function ChatPage() {
   const user = useAuthStore((s) => s.user)
   const { t } = usePreferences()
   const [input, setInput] = useState('')
-  const [localError, setLocalError] = useState('')
-  const [modelStatus, setModelStatus] = useState<ChatRunStatus | null>(null)
-  const [llmUsage, setLlmUsage] = useState<LlmUsageMetrics | null>(null)
   const [activeTab, setActiveTab] = useState<ReadingRoomTab>(readActiveTab)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readBooleanStorage(CONVERSATION_SIDEBAR_STORAGE_KEY, true))
   const scrollRef = useRef<HTMLDivElement>(null)
   const token = session?.access_token
   const config = useChatConfig(token, t)
-  const { activeConversationRef, runCheckpoint, setRunCheckpoint, onRunEvent, onRunFinish, onRunError, onRunInterrupted } = useRunLedger()
   const watchlist = useReadingRoomWatchlist(user?.id)
   const { marketWatch, requestItems, updateMarketWatch } = useMarketWatch(user?.id, watchlist.items)
-  const chat = useReadingRoomChat(token, setLocalError, t, setModelStatus, setLlmUsage, requestItems, marketWatch, updateMarketWatch, onRunEvent, onRunFinish, onRunError)
-  const { clearLlmUsage } = chat
-  const loading = chat.status === 'submitted' || chat.status === 'streaming'
+  const conversations = useReadingRoomConversations(user?.id)
+  const sessions = useReadingRoomChats({
+    conversations, token, configured: config.configured, t, watchlist: requestItems, marketWatch, setMarketWatch: updateMarketWatch,
+  })
+  const chat = useChat({ chat: sessions.activeChat, experimental_throttle: 120 })
+  const loading = isChatStatusLoading(chat.status)
+  const anyStreaming = sessions.runningIds.size > 0
+  const activeId = conversations.activeId
   const changeActiveTab = useCallback((tab: ReadingRoomTab) => { setActiveTab(tab); writeActiveTab(tab) }, [])
-  const queue = useMessageQueue(chat, loading, token, config.configured, setLocalError, t)
-  const conversations = useReadingRoomConversations(user?.id, chat.messages, chat.setMessages)
-  const agentRuns = useAgentRunPolling(chat, conversations, token, setLocalError)
-  useEffect(() => {
-    activeConversationRef.current = conversations.activeId
-    setRunCheckpoint(readRunCheckpoint(conversations.activeId))
-    clearLlmUsage()
-    setModelStatus(null)
-  }, [conversations.activeId, activeConversationRef, clearLlmUsage, setRunCheckpoint])
+  const setActiveLocalError = useCallback((message: string) => sessions.setLocalErrorFor(activeId, message), [activeId, sessions])
+  const agentRuns = useAgentRunPolling(chat.messages, conversations, sessions.updateChatMessages, token, setActiveLocalError)
   const runRecords = useMemo(() => buildRunRecords(chat.messages, t), [chat.messages, t])
-  useAutoScroll(scrollRef, activeTab === 'chat' ? chat.messages : [], activeTab === 'chat' && loading, activeTab === 'chat' ? queue.messages.length : 0)
+  useAutoScroll(scrollRef, activeTab === 'chat' ? chat.messages : [], activeTab === 'chat' && loading, activeTab === 'chat' ? sessions.activeQueue.length : 0)
 
   const handleSubmit = useSubmitHandler({
-    chat,
-    config,
-    input,
-    loading,
-    queue,
-    token,
-    t,
-    setActiveTab: changeActiveTab,
-    setInput,
-    setLocalError,
+    conversationId: activeId, chat, config, input, loading, sessions, token, t, setActiveTab: changeActiveTab, setInput,
   })
   const actions = useReadingRoomActions({
-    chat,
-    config,
-    conversations,
-    loading,
-    queue,
-    scrollRef,
-    token,
-    t,
-    setActiveTab: changeActiveTab,
-    setInput,
-    setLocalError,
-    setSidebarCollapsed,
+    config, conversations, sessions, scrollRef, token, t, setActiveTab: changeActiveTab, setInput, setSidebarCollapsed,
   })
-  const { startNewConversation } = actions
-  useInitialPrompt(config.configured, token, startNewConversation)
-  const { handleResumeRun, handleClearRunCheckpoint } = useRunRecoveryHandlers({
-    loading,
-    chat,
-    changeActiveTab,
-    setLocalError,
-    activeConversationRef,
-    setRunCheckpoint,
-  })
-  const handleInterpretAgentRun = useAgentRunInterpretation(chat, queue, loading, setLocalError, t)
+  useInitialPrompt(config.configured, token, actions.startNewConversation)
+  const handleResumeRun = useCallback(() => {
+    if (!activeId || loading) return
+    changeActiveTab('chat')
+    sessions.setLocalErrorFor(activeId, '')
+    chat.clearError()
+    void chat.sendMessage({
+      text: '请继续完成上一轮分析。复用当前对话中已经完成的工具结果，不要重复已完成的数据读取；如果上一轮缺少关键数据，只补充缺失步骤，然后给出最终结论。',
+    })
+  }, [activeId, changeActiveTab, chat, loading, sessions])
+  const handleInterpretAgentRun = useAgentRunInterpretation(activeId, chat, sessions, loading, t)
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden" data-reading-room-streaming={loading ? 'true' : 'false'}>
+    <div className="flex h-full min-h-0 flex-col overflow-hidden" data-reading-room-streaming={anyStreaming ? 'true' : 'false'}>
       <ChatHeader
         config={config}
         hasUser={Boolean(user)}
         activeTab={activeTab}
         messageCount={chat.messages.length}
+        runningCount={sessions.runningIds.size}
         watchCount={watchlist.items.length}
         onTabChange={changeActiveTab}
       />
@@ -149,9 +107,10 @@ export function ChatPage() {
         chat={chat}
         activeTab={activeTab}
         loading={loading}
-        queuedMessages={queue.messages}
+        queuedMessages={sessions.activeQueue}
         conversations={conversations.items}
-        activeConversationId={conversations.activeId}
+        activeConversationId={activeId}
+        runningIds={sessions.runningIds}
         runRecords={runRecords}
         scrollRef={scrollRef}
         watchlist={watchlist.items}
@@ -167,56 +126,23 @@ export function ChatPage() {
         onRemoveWatchItem={watchlist.remove}
         onStart={actions.startNewConversation}
         input={input}
-        queuedCount={queue.messages.length}
-        onClearQueue={queue.clear}
+        queuedCount={sessions.activeQueue.length}
+        onClearQueue={() => sessions.clearQueueFor(activeId)}
         onInput={setInput}
         onSubmit={handleSubmit}
-        onStop={() => { void chat.stop(); onRunInterrupted() }}
-        modelStatus={modelStatus}
-        llmUsage={llmUsage}
-        runCheckpoint={runCheckpoint}
+        onStop={() => sessions.stopConversation(activeId)}
+        modelStatus={sessions.activeModelStatus}
+        llmUsage={sessions.activeLlmUsage}
+        runCheckpoint={sessions.activeRunCheckpoint}
         onResumeRun={handleResumeRun}
-        onClearRunCheckpoint={handleClearRunCheckpoint}
+        onClearRunCheckpoint={() => sessions.clearRunCheckpointFor(activeId)}
         agentRunRecords={agentRuns.records}
         onCancelAgentRun={agentRuns.cancel}
         onInterpretAgentRun={handleInterpretAgentRun}
       />
-      <ErrorBanner message={localError || chat.error?.message || ''} />
+      <ErrorBanner message={sessions.activeLocalError || chat.error?.message || ''} />
     </div>
   )
-}
-
-function useRunRecoveryHandlers({
-  loading,
-  chat,
-  changeActiveTab,
-  setLocalError,
-  activeConversationRef,
-  setRunCheckpoint,
-}: {
-  loading: boolean
-  chat: ReturnType<typeof useReadingRoomChat>
-  changeActiveTab: (tab: ReadingRoomTab) => void
-  setLocalError: (value: string) => void
-  activeConversationRef: { current: string | null }
-  setRunCheckpoint: (value: RunCheckpoint | null) => void
-}) {
-  const handleResumeRun = useCallback(() => {
-    if (loading) return
-    changeActiveTab('chat')
-    setLocalError('')
-    chat.clearError()
-    void chat.sendMessage({
-      text: '请继续完成上一轮分析。复用当前对话中已经完成的工具结果，不要重复已完成的数据读取；如果上一轮缺少关键数据，只补充缺失步骤，然后给出最终结论。',
-    })
-  }, [changeActiveTab, chat, loading, setLocalError])
-  const handleClearRunCheckpoint = useCallback(() => {
-    if (activeConversationRef.current) {
-      clearRunCheckpoint(activeConversationRef.current)
-      setRunCheckpoint(null)
-    }
-  }, [activeConversationRef, setRunCheckpoint])
-  return { handleResumeRun, handleClearRunCheckpoint }
 }
 
 function readActiveTab(): ReadingRoomTab {

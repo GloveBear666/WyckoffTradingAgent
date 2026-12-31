@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createSelfHostApp } from '../selfhost'
+import { resetSelfHostStoreForTest } from '../services/selfhost-store'
 import {
   MISSING_BUY_DT_ERROR,
   normalizeBuyDate,
@@ -247,5 +249,33 @@ describe('savePortfolio', () => {
     expect(deleted).toEqual([])
     expect(inserted).toEqual([])
     expect(cashUpdates).toEqual([])
+  })
+})
+
+describe('selfhost portfolio valuation warning', () => {
+  it('warns when a saved symbol has no TradingView quote match', async () => {
+    resetSelfHostStoreForTest()
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({
+        data: [{ s: 'NASDAQ:GOOGL', d: ['GOOGL', 'Alphabet', 280, 285, 279, 282, 0.5, 1000, 282000] }],
+      }), { status: 200 }),
+    )
+    const app = createSelfHostApp()
+    const res = await app.request('/api/portfolio', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        free_cash: 1000,
+        positions: [
+          { code: 'GOOGL', name: 'Alphabet-A', shares: 10, cost_price: 280, buy_dt: '2026-12-31' },
+          { code: 'NVIDIA', name: 'NVDA', shares: 10, cost_price: 130, buy_dt: '2026-12-31' },
+        ],
+      }),
+    }, { SELFHOST_MODE: 'true' })
+    expect(res.status).toBe(200)
+    const body = await res.json() as { total_equity: number; valuation_warning?: string }
+    expect(body.total_equity).toBe(5120)
+    expect(body.valuation_warning).toContain('NVIDIA.US')
+    expect(body.valuation_warning).not.toContain('GOOGL.US')
   })
 })

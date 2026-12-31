@@ -528,9 +528,9 @@ def fetch_tv_bars(
                     continue
                 pkt = json.loads(frame)
                 if pkt.get("m") == "symbol_error":
-                    raise RuntimeError(f"TradingView 标的无效或无权限: {tv_symbol}")
+                    raise RuntimeError(f"TradingView 标的无效: {tv_symbol}（请填写股票代码如 GOOGL/NVDA 而非公司名称；若为付费交易所标的请检查订阅权限）")
                 for row in _extract_bars_from_packet(pkt):
-                    if len(row) >= 6:
+                    if len(row) >= 5:
                         collected_by_ts[float(row[0])] = row
                 if pkt.get("m") == "series_completed":
                     return _rows_to_bar_dicts(
@@ -551,9 +551,10 @@ def _rows_to_bar_dicts(rows: list[list[float]], *, intraday: bool) -> list[dict[
     out: list[dict[str, Any]] = []
     prev_close: float | None = None
     for row in sorted(rows, key=lambda r: float(r[0])):
-        if len(row) < 6:
+        if len(row) < 5:
             continue
-        ts, o, h, l, c, v = (float(row[i]) for i in range(6))
+        ts, o, h, l, c = (float(row[i]) for i in range(5))
+        v = float(row[5]) if len(row) >= 6 and row[5] is not None else 0.0
         if c <= 0:
             continue
         dt = datetime.fromtimestamp(ts, tz=UTC)

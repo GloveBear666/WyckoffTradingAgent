@@ -1,4 +1,4 @@
-import { Compass, MessageSquareText, Pin, type LucideIcon } from 'lucide-react'
+import { Compass, LoaderCircle, MessageSquareText, Pin, type LucideIcon } from 'lucide-react'
 import { usePreferences } from '@/lib/preferences'
 import type { ChatConfig, ReadingRoomTab } from './types'
 
@@ -7,6 +7,7 @@ export function ChatHeader({
   hasUser,
   activeTab,
   messageCount,
+  runningCount = 0,
   watchCount,
   onTabChange,
 }: {
@@ -14,6 +15,7 @@ export function ChatHeader({
   hasUser: boolean
   activeTab: ReadingRoomTab
   messageCount: number
+  runningCount?: number
   watchCount: number
   onTabChange: (tab: ReadingRoomTab) => void
 }) {
@@ -25,7 +27,7 @@ export function ChatHeader({
         {config.model && <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-200">{config.model}</span>}
         {!config.configured && hasUser && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-200">{config.error ? t('chat.configErrorBadge') : t('chat.noApiKey')}</span>}
       </div>
-      <ReadingRoomTabs activeTab={activeTab} messageCount={messageCount} watchCount={watchCount} onChange={onTabChange} />
+      <ReadingRoomTabs activeTab={activeTab} messageCount={messageCount} runningCount={runningCount} watchCount={watchCount} onChange={onTabChange} />
     </div>
   )
 }
@@ -33,22 +35,24 @@ export function ChatHeader({
 function ReadingRoomTabs({
   activeTab,
   messageCount,
+  runningCount,
   watchCount,
   onChange,
 }: {
   activeTab: ReadingRoomTab
   messageCount: number
+  runningCount: number
   watchCount: number
   onChange: (tab: ReadingRoomTab) => void
 }) {
-  const tabs: { key: ReadingRoomTab; label: string; count?: number; Icon: LucideIcon }[] = [
+  const tabs: { key: ReadingRoomTab; label: string; count?: number; running?: boolean; Icon: LucideIcon }[] = [
     { key: 'desk', label: '快捷入口', Icon: Compass },
-    { key: 'chat', label: '对话', count: messageCount, Icon: MessageSquareText },
+    { key: 'chat', label: '对话', count: runningCount > 0 ? runningCount : messageCount, running: runningCount > 0, Icon: MessageSquareText },
     { key: 'watchlist', label: '观察篮', count: watchCount, Icon: Pin },
   ]
   return (
     <div className="flex w-full max-w-md shrink-0 segmented-track" role="tablist" aria-label="读盘室子视图">
-      {tabs.map(({ key, label, count, Icon }) => <TabButton key={key} tab={key} label={label} count={count} Icon={Icon} active={activeTab === key} onChange={onChange} />)}
+      {tabs.map(({ key, label, count, running, Icon }) => <TabButton key={key} tab={key} label={label} count={count} running={running} Icon={Icon} active={activeTab === key} onChange={onChange} />)}
     </div>
   )
 }
@@ -57,6 +61,7 @@ function TabButton({
   tab,
   label,
   count,
+  running = false,
   Icon,
   active,
   onChange,
@@ -64,6 +69,7 @@ function TabButton({
   tab: ReadingRoomTab
   label: string
   count?: number
+  running?: boolean
   Icon: LucideIcon
   active: boolean
   onChange: (tab: ReadingRoomTab) => void
@@ -81,7 +87,8 @@ function TabButton({
       <Icon size={13} />
       <span>{label}</span>
       {typeof count === 'number' && count > 0 && (
-        <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold transition-all ${active ? 'bg-primary-foreground/25 text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
+        <span className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold transition-all ${active ? 'bg-primary-foreground/25 text-primary-foreground' : running ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`}>
+          {running && <LoaderCircle size={9} className="animate-spin" />}
           {count}
         </span>
       )}

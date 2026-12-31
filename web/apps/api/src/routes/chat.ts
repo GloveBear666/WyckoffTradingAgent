@@ -33,6 +33,7 @@ import {
   buildLlmUsageMetrics,
   createModelGenerationClock,
   resolveOfficialDeepSeekModel,
+  resolveToolReasoningEffort,
   type DeepSeekReasoningLevel,
   type MuseReasoningLevel,
   type ReasoningEffort,
@@ -231,6 +232,7 @@ type ChatModelConfig = LLMToolConfig & {
   protocol?: 'openai' | 'anthropic'
   provider: string
   reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel | ReasoningEffort
+  tool_reasoning_level?: DeepSeekReasoningLevel | MuseReasoningLevel | ReasoningEffort
 }
 
 async function loadLLMConfig(supabase: ToolDeps['supabase'], userId: string, env?: Env): Promise<ChatModelConfig | null> {
@@ -240,20 +242,26 @@ async function loadLLMConfig(supabase: ToolDeps['supabase'], userId: string, env
 async function loadLLMConfigs(supabase: ToolDeps['supabase'], userId: string, env?: Env): Promise<ChatModelConfig[]> {
   const { data } = await supabase
     .from('user_settings')
-    .select('chat_provider, reasoning_effort, gemini_api_key, gemini_model, gemini_base_url, muse_api_key, muse_model, muse_base_url, openai_api_key, openai_model, openai_base_url, deepseek_api_key, deepseek_model, deepseek_base_url, anthropic_api_key, anthropic_model, anthropic_base_url, custom_providers')
+    .select('*')
     .eq('user_id', userId)
     .single()
   const settings = (data || {}) as UserSettingsRow
   const extraOrigins = env?.ALLOWED_CUSTOM_MODEL_ORIGINS
   const activeProvider = String(settings.chat_provider || 'gemini')
   const reasoningEffort = String(settings.reasoning_effort || 'high') as ReasoningEffort
+  const toolReasoningLevel = resolveToolReasoningEffort(
+    String(settings.tool_reasoning_effort || '').trim() || 'medium',
+    reasoningEffort,
+  )
   const custom = parseCustomProviders(settings.custom_providers)
   const providers = Array.from(new Set([activeProvider, 'gemini', 'muse', 'openai', 'deepseek', 'anthropic', ...Object.keys(custom)]))
   const configured = providers
     .filter((provider) => !['1route', 'zhipu', 'minimax', 'qwen', 'volcengine'].includes(provider))
     .flatMap((provider) => {
       const config = configForProvider(settings, provider, extraOrigins)
-      return config ? [normalizeDeepSeekChatConfig({ ...config, provider, reasoning_level: reasoningEffort })] : []
+      return config
+        ? [normalizeDeepSeekChatConfig({ ...config, provider, reasoning_level: reasoningEffort, tool_reasoning_level: toolReasoningLevel })]
+        : []
     })
   if (configured.length > 0) return configured
   return envFallbackLLMConfigs(env)
@@ -589,20 +597,24 @@ async function buildTurnModelMessages(
   )
 }
 
+function resolveAttemptModel(config: ChatModelConfig) {
+  const nestedFetch = config.provider === 'gemini' || config.provider === 'muse'
+    ? createProviderFetch(config.provider, config.tool_reasoning_level || config.reasoning_level)
+    : undefined
+  return resolveChatLanguageModel(
+    config,
+    createProviderFetch(config.provider, config.reasoning_level),
+    nestedFetch,
+  )
+}
+
 async function runChatAttempt(args: ChatResilienceArgs, config: ChatModelConfig, marketWatchContext: string, sessionClockContext: string): Promise<void> {
   writeRunEvent(args, { type: 'model_started', label: `开始使用 ${config.model}` })
-  writeStageProgress(args.writer, {
-    stage: 'model',
-    state: 'started',
-    phase: 'thinking',
-    message: '正在理解请求',
-    startedAt: Date.now(),
-    model: config.model,
-  })
+  writeStageProgress(args.writer, { stage: 'model', state: 'started', phase: 'thinking', message: '正在理解请求', startedAt: Date.now(), model: config.model })
   let succeeded = false
   let outputStarted = false
   try {
-    const resolved = resolveChatLanguageModel(config, createProviderFetch(config.provider, config.reasoning_level))
+    const resolved = resolveAttemptModel(config)
     const tools = buildTools(args, config, resolved.nestedModel, resolved.providerTools)
     let modelMessages = await buildTurnModelMessages(args, resolved, tools, sessionClockContext, marketWatchContext)
     let continuationCount = 0
