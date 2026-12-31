@@ -1,5 +1,6 @@
-import { memo } from 'react'
-import { Check, LoaderCircle, Wrench, X } from 'lucide-react'
+import { memo, useState } from 'react'
+import { Brain, Check, ChevronRight, LoaderCircle, Wrench, X } from 'lucide-react'
+import { SLOW_TOOL_THRESHOLD_MS, formatElapsedMs, toolExecutionSource } from '@wyckoff/shared'
 import type { UIMessage } from 'ai'
 import { MarkdownContent } from '@/components/markdown'
 import { usePreferences } from '@/lib/preferences'
@@ -7,6 +8,7 @@ import { parseAgentRunRecord, type AgentRunRecord } from './agent-runs'
 import { type MessagePart, type ToolPart } from './messages'
 import type { PinStockInput } from './types'
 import { ToolStructuredOutput } from './tool-structured-cards'
+import { useElapsedMs } from './use-elapsed-ms'
 import {
   STRUCTURED_TOOL_NAMES,
   buildAssistantRenderItems,
@@ -28,6 +30,7 @@ import {
 export const MessageBubble = memo(function MessageBubble({
   message,
   isActive,
+  toolDurations,
   approve,
   deny,
   onPinStock,
@@ -37,6 +40,7 @@ export const MessageBubble = memo(function MessageBubble({
 }: {
   message: UIMessage
   isActive: boolean
+  toolDurations: Record<string, number>
   approve: (approvalId: string) => void
   deny: (approvalId: string) => void
   onPinStock: (item: PinStockInput) => void
@@ -48,7 +52,7 @@ export const MessageBubble = memo(function MessageBubble({
   return (
     <div data-message-id={message.id} className={`scroll-mt-4 flex ${isUser ? 'justify-end' : 'justify-start'}`}>
       <div className={isUser ? 'max-w-[78%] rounded-2xl bg-primary px-4 py-2.5 text-sm text-primary-foreground whitespace-pre-wrap' : 'w-full text-sm leading-7 text-foreground'}>
-        {isUser ? <UserText message={message} /> : <AssistantParts message={message} isActive={isActive} approve={approve} deny={deny} onPinStock={onPinStock} agentRunRecords={agentRunRecords} onCancelAgentRun={onCancelAgentRun} onInterpretAgentRun={onInterpretAgentRun} />}
+        {isUser ? <UserText message={message} /> : <AssistantParts message={message} isActive={isActive} toolDurations={toolDurations} approve={approve} deny={deny} onPinStock={onPinStock} agentRunRecords={agentRunRecords} onCancelAgentRun={onCancelAgentRun} onInterpretAgentRun={onInterpretAgentRun} />}
       </div>
     </div>
   )
@@ -71,6 +75,7 @@ export function QueuedMessageBubble({ message, index }: { message: { text: strin
 function AssistantParts({
   message,
   isActive,
+  toolDurations,
   approve,
   deny,
   onPinStock,
@@ -80,6 +85,7 @@ function AssistantParts({
 }: {
   message: UIMessage
   isActive: boolean
+  toolDurations: Record<string, number>
   approve: (id: string) => void
   deny: (id: string) => void
   onPinStock: (item: PinStockInput) => void
@@ -97,11 +103,35 @@ function AssistantParts({
           const streaming = isActive && item.key === lastTextKey
           return <MarkdownContent key={item.key} content={item.content} streaming={streaming} />
         }
-        if (item.type === 'tool-group') return <ToolRunSummary key={item.key} parts={item.parts} isActive={isActive} />
+        if (item.type === 'reasoning') return <ReasoningDisclosure key={item.key} content={item.content} streaming={isActive && item.streaming} />
+        if (item.type === 'tool-group') return <ToolRunSummary key={item.key} parts={item.parts} isActive={isActive} toolDurations={toolDurations} />
         if (item.type === 'tool') return <ToolPartCard key={item.key} part={item.part} approve={approve} deny={deny} onPinStock={onPinStock} agentRunRecords={agentRunRecords} onCancelAgentRun={onCancelAgentRun} onInterpretAgentRun={onInterpretAgentRun} />
         return null
       })}
     </>
+  )
+}
+
+function ReasoningDisclosure({ content, streaming }: { content: string; streaming: boolean }) {
+  const [startedAt] = useState(() => Date.now())
+  const elapsedMs = useElapsedMs(streaming, startedAt)
+  const charCount = content.trim().length
+  const statusText = streaming
+    ? `深度思考中…${elapsedMs > 0 ? ` · ${formatElapsedMs(elapsedMs)}` : ''}${charCount > 0 ? ` · ${charCount} 字` : ''}`
+    : `已完成深度思考${charCount > 0 ? ` · ${charCount} 字` : ''}`
+  return (
+    <details className="group my-2 rounded-lg border border-border/60 bg-muted/30 text-xs text-muted-foreground">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 select-none hover:text-foreground">
+        {streaming ? <LoaderCircle size={12} className="shrink-0 animate-spin text-primary" /> : <Brain size={12} className="shrink-0" />}
+        <span className="font-medium">{statusText}</span>
+        {charCount > 0 && <ChevronRight size={12} className="ml-auto shrink-0 transition-transform group-open:rotate-90" />}
+      </summary>
+      {charCount > 0 && (
+        <div className="max-h-60 overflow-auto border-t border-border/50 px-3 py-2 whitespace-pre-wrap text-[11px] leading-5">
+          {content}
+        </div>
+      )}
+    </details>
   )
 }
 
@@ -222,7 +252,7 @@ function sandboxRunHint(run: AgentRunRecord, t: ReturnType<typeof usePreferences
   return t('chat.sandboxFailedHint')
 }
 
-function ToolRunSummary({ parts, isActive }: { parts: ToolPart[]; isActive: boolean }) {
+function ToolRunSummary({ parts, isActive, toolDurations }: { parts: ToolPart[]; isActive: boolean; toolDurations: Record<string, number> }) {
   const { t } = usePreferences()
   const hasFailure = parts.some((part) => part.state === 'output-error')
   const wasInterrupted = !isActive && parts.some(isRunningTool)
@@ -243,7 +273,7 @@ function ToolRunSummary({ parts, isActive }: { parts: ToolPart[]; isActive: bool
       <div className="border-t border-border/60 px-3 py-2">
         <div className="space-y-2">
           {parts.map((part, index) => (
-            <ToolProgressStep key={`${part.toolCallId}-${index}`} part={part} isLast={index === parts.length - 1} />
+            <ToolProgressStep key={`${part.toolCallId}-${index}`} part={part} isLast={index === parts.length - 1} isActive={isActive} durationMs={toolDurations[part.toolCallId]} />
           ))}
         </div>
       </div>
@@ -257,29 +287,41 @@ function ToolRunSummary({ parts, isActive }: { parts: ToolPart[]; isActive: bool
   )
 }
 
-function ToolProgressStep({ part, isLast }: { part: ToolPart; isLast: boolean }) {
+function ToolProgressStep({ part, isLast, isActive, durationMs }: { part: ToolPart; isLast: boolean; isActive: boolean; durationMs?: number }) {
   const { t } = usePreferences()
   const toolName = getToolName(part)
+  const source = toolExecutionSource(toolName)
   const running = isRunningTool(part)
   const failed = part.state === 'output-error'
   const done = part.state === 'output-available'
+  const [localStartedAt] = useState(() => Date.now())
+  const elapsedMs = useElapsedMs(running && isActive, localStartedAt)
+  const isSlow = running && isActive && elapsedMs >= SLOW_TOOL_THRESHOLD_MS
+  const timeBadge = running && isActive && elapsedMs > 0
+    ? `已用 ${formatElapsedMs(elapsedMs)}`
+    : durationMs != null ? `耗时 ${formatElapsedMs(durationMs)}` : ''
   return (
     <div className="grid grid-cols-[24px_minmax(0,1fr)] gap-2">
       <div className="relative flex justify-center">
         <span className={`z-10 flex h-5 w-5 items-center justify-center rounded-full border bg-background ${toolStepMarkerClass(part)}`}>
-          {running ? <LoaderCircle size={12} className="animate-spin" /> : failed ? <X size={11} /> : done ? <Check size={11} /> : <Wrench size={11} />}
+          {running && isActive ? <LoaderCircle size={12} className="animate-spin" /> : failed ? <X size={11} /> : done ? <Check size={11} /> : <Wrench size={11} />}
         </span>
         {!isLast && <span className="absolute top-5 h-[calc(100%+0.5rem)] w-px bg-border" />}
       </div>
       <div className="min-w-0 pb-1.5">
         <div className="flex min-w-0 items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="truncate text-xs font-medium text-foreground">{toolChipLabel(part, t)}</div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate text-xs font-medium text-foreground">{toolChipLabel(part, t)}</span>
+              {source && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{source}</span>}
+              {timeBadge && <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">{timeBadge}</span>}
+            </div>
             <div className="mt-0.5 line-clamp-2 text-[11px] leading-4">{toolProgressDescription(toolName, part.input, part)}</div>
           </div>
           <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${toolStepStateTone(part)}`}>{toolStateLabel(part, t)}</span>
         </div>
-        {part.errorText && <p className="mt-1 text-[11px] text-red-700 dark:text-red-200">{part.errorText}</p>}
+        {isSlow && <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-200">等待上游响应较久，仍在继续执行…</p>}
+        {part.errorText && <p className="mt-1 rounded border border-red-200/80 bg-red-50/70 px-2 py-1 text-[11px] leading-4 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">{part.errorText}</p>}
         {part.state === 'output-available' && part.output != null && !STRUCTURED_TOOL_NAMES.has(toolName) && (
           <div className="mt-1 rounded-md bg-muted/50 px-2 py-1 text-[11px] leading-4 text-muted-foreground">
             {toolResultDigest(toolName, part.output)}

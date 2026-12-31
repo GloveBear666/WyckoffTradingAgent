@@ -60,6 +60,7 @@ export interface ToolDeps {
   supabase: SupabaseClient
   fetch: typeof globalThis.fetch
   generateText: typeof GenerateTextFn
+  selfHost?: boolean
 }
 
 export interface LLMToolConfig {
@@ -567,6 +568,9 @@ const NEWS_SENTIMENT_LABEL: Record<NewsSentiment, string> = {
 }
 
 export async function execQueryRecommendations(deps: ToolDeps, limit: number): Promise<string> {
+  if (deps.selfHost) {
+    return '当前为本地自托管模式，未接入远端历史形态复盘库（recommendation_tracking / signal_pending）。请改用 analyze_stock、intraday_analysis 或 market_history 基于实时 TradingView 行情分析。'
+  }
   const [recommendations, signals] = await Promise.all([
     fetchRecommendationReviewRows(deps, limit),
     fetchSignalPendingReviewRows(deps, limit),
@@ -656,6 +660,9 @@ function jsonMapOrNull(value: unknown): Record<string, unknown> | null {
 }
 
 export async function execQueryAttribution(deps: ToolDeps, limit: number): Promise<string> {
+  if (deps.selfHost) {
+    return '当前为本地自托管模式，未接入远端策略归因库（strategy_attribution_reports）。'
+  }
   const { data } = await deps.supabase
     .from('strategy_attribution_reports')
     .select('report_date,window_start,window_end,shadow_diff_stats_json,recommendations_json')

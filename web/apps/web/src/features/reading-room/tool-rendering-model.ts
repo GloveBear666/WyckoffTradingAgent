@@ -2,6 +2,7 @@ import type { AnalyzeStockResult, ScreenResult, StrategyDecisionResult } from '@
 import type { TranslationKey } from '@/lib/preferences'
 import { asRecord, sanitizeText } from './utils'
 import { isToolPart, type MessagePart, type ToolPart } from './messages'
+import type { ChatRunEvent } from './types'
 
 const TOOL_LABEL_KEYS: Record<string, TranslationKey> = {
   search_stock: 'tool.search_stock',
@@ -44,6 +45,7 @@ const MARKET_INDEX_LABELS: Record<string, string> = {
 
 export type AssistantRenderItem =
   | { type: 'text'; content: string; key: string }
+  | { type: 'reasoning'; content: string; streaming: boolean; key: string }
   | { type: 'tool'; part: ToolPart; key: string }
   | { type: 'tool-group'; parts: ToolPart[]; key: string }
 
@@ -64,6 +66,13 @@ function appendAssistantPart(items: AssistantRenderItem[], pending: ToolPart[], 
   if (item.type === 'text') {
     flush()
     items.push({ type: 'text', content: String(item.text || ''), key: `text-${index}` })
+  } else if (item.type === 'reasoning') {
+    const content = String(item.text || '')
+    const streaming = item.state === 'streaming'
+    if (content || streaming) {
+      flush()
+      items.push({ type: 'reasoning', content, streaming, key: `reasoning-${index}` })
+    }
   } else if (isToolPart(item) && shouldRenderStandaloneTool(item)) {
     flush()
     items.push({ type: 'tool', part: item, key: `${item.toolCallId}-${index}` })
@@ -83,7 +92,7 @@ export function formatToolName(toolName: string, t: (key: TranslationKey) => str
 }
 
 export function isRunningTool(part: ToolPart): boolean {
-  return !['output-available', 'output-error', 'output-denied', 'approval-responded'].includes(part.state)
+  return !['output-available', 'output-error', 'output-denied', 'approval-requested', 'approval-responded'].includes(part.state)
 }
 
 export function toolToneClass(toolName: string): string {
@@ -94,8 +103,20 @@ export function toolStateLabel(part: ToolPart, t: (key: TranslationKey) => strin
   if (part.state === 'approval-requested') return t('chat.awaitingApproval')
   if (part.state === 'output-denied') return t('chat.denied')
   if (part.state === 'output-available') return t('chat.toolDone')
-  if (part.state === 'output-error') return t('chat.requestFailed')
+  if (part.state === 'output-error') return t('chat.toolFailed')
+  if (part.state === 'input-streaming') return t('chat.toolPreparingInput')
   return t('chat.toolRunning')
+}
+
+export function toolDurationsFromEvents(events: ChatRunEvent[] | undefined): Record<string, number> {
+  const durations: Record<string, number> = {}
+  if (!events) return durations
+  for (const event of events) {
+    if (event.toolCallId && typeof event.durationMs === 'number' && Number.isFinite(event.durationMs)) {
+      durations[event.toolCallId] = event.durationMs
+    }
+  }
+  return durations
 }
 
 export function shouldRenderStandaloneTool(part: ToolPart): boolean {

@@ -219,6 +219,18 @@ describe('execMarketHistory', () => {
 })
 
 describe('execQueryRecommendations', () => {
+  it('returns an explicit notice in self-host mode without querying missing historical tables', async () => {
+    const deps = { ...createMockDeps({}), selfHost: true }
+    const result = await execQueryRecommendations(deps, 10)
+    expect(result).toContain('本地自托管模式')
+    expect(result).toContain('TradingView')
+    expect(deps.supabase.from).not.toHaveBeenCalled()
+
+    const attribution = await execQueryAttribution(deps, 5)
+    expect(attribution).toContain('本地自托管模式')
+    expect(deps.supabase.from).not.toHaveBeenCalled()
+  })
+
   it('returns no-data message when empty', async () => {
     const deps = createMockDeps({ recommendation_tracking: [] })
     const result = await execQueryRecommendations(deps, 10)

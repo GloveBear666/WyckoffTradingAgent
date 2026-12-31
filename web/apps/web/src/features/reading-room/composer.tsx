@@ -1,6 +1,8 @@
 import { LoaderCircle, Send, Square, X } from 'lucide-react'
+import { SLOW_TOOL_THRESHOLD_MS, formatElapsedMs } from '@wyckoff/shared'
 import { AIDisclaimer } from '@/components/ai-disclaimer'
 import { usePreferences } from '@/lib/preferences'
+import type { ChatRunStatus } from './types'
 
 export function ChatComposer(props: {
   input: string
@@ -84,34 +86,20 @@ function SendButton({ disabled, label }: { disabled: boolean; label: string }) {
   )
 }
 
-export function ThinkingBubble() {
+export function ThinkingBubble({ status, elapsedMs }: { status: ChatRunStatus | null; elapsedMs: number }) {
+  const isStage = status?.kind === 'stage'
+  const label = isStage ? (status.message || '正在分析') : '正在等待模型响应'
+  const source = isStage ? status.source : undefined
+  const isSlow = elapsedMs >= SLOW_TOOL_THRESHOLD_MS
   return (
-    <div className="flex justify-start">
-      <div className="w-full max-w-[520px] overflow-hidden rounded-lg border border-border/70 bg-background text-xs text-muted-foreground shadow-sm">
-        <div className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-foreground">
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-primary/10 text-primary">
-            <LoaderCircle size={13} className="animate-spin" />
-          </span>
-          <span className="font-medium">读盘室正在执行</span>
-        </div>
-        <div className="grid gap-2 px-3 py-2 sm:grid-cols-3">
-          <ProcessSkeletonStep active label="理解请求" detail="拆解读盘目标" />
-          <ProcessSkeletonStep active label="准备数据源" detail="选择市场/持仓/候选工具" />
-          <ProcessSkeletonStep label="等待结果" detail="汇总成操作清单" />
-        </div>
+    <div className="flex justify-start" role="status" aria-live="polite">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-background px-3 py-2 text-xs text-muted-foreground shadow-sm">
+        <LoaderCircle size={13} className="shrink-0 animate-spin text-primary" />
+        <span className="font-medium text-foreground">{label}</span>
+        {source && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{source}</span>}
+        {elapsedMs > 0 && <span className="tabular-nums text-[11px]">已用 {formatElapsedMs(elapsedMs)}</span>}
+        {isSlow && <span className="text-[11px] text-amber-700 dark:text-amber-200">等待上游响应较久</span>}
       </div>
-    </div>
-  )
-}
-
-function ProcessSkeletonStep({ label, detail, active }: { label: string; detail: string; active?: boolean }) {
-  return (
-    <div className="rounded-md bg-muted/45 px-2 py-2">
-      <div className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
-        <span className={`h-1.5 w-1.5 rounded-full ${active ? 'animate-pulse bg-primary' : 'bg-muted-foreground/40'}`} />
-        {label}
-      </div>
-      <div className="mt-1 text-[10px] leading-4 text-muted-foreground">{detail}</div>
     </div>
   )
 }

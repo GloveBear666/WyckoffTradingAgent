@@ -204,6 +204,15 @@ export {
 export type { AttributionExecutionImpactInput, AttributionOperatorAction, AttributionOperatorSummaryInput } from './attribution-summary'
 export { formatPolicyWeightMetaText, formatStrategyPolicyText, policyExecutionModeLabel } from './policy-weight-meta'
 export type { PolicyWeightMetaInput } from './policy-weight-meta'
+export {
+  SLOW_TOOL_THRESHOLD_MS,
+  TOOL_DISPLAY_LABELS,
+  TOOL_SOURCE_LABELS,
+  formatElapsedMs,
+  getToolDisplayLabel,
+  localizeRunEventLabel,
+  toolExecutionSource,
+} from './chat-progress'
 export * from './chat-tools'
 export * from './chat-message-history'
 export {

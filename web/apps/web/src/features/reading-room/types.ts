@@ -56,7 +56,11 @@ export interface StageProgressStatus {
   kind: 'stage'
   stage: 'model'
   state: 'started' | 'completed'
+  phase?: 'thinking' | 'reasoning' | 'tool_input' | 'tool_exec' | 'writing'
   message?: string
+  toolName?: string
+  source?: string
+  startedAt?: number
   success?: boolean
   model: string
 }
@@ -68,10 +72,12 @@ export type { MarketWatchQuote, MarketWatchSnapshot }
 export interface ChatRunEvent {
   runId: string
   sequence: number
-  type: 'model_started' | 'model_completed' | 'model_failed' | 'tool_started' | 'tool_completed' | 'tool_failed' | 'answer_started' | string
+  type: 'model_started' | 'model_completed' | 'model_failed' | 'reasoning_started' | 'tool_started' | 'tool_completed' | 'tool_failed' | 'answer_started' | string
   label: string
   toolName?: string
   toolCallId?: string
+  durationMs?: number
+  errorMessage?: string
   timestamp: string
 }
 

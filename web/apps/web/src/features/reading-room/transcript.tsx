@@ -1,4 +1,4 @@
-import { type FormEvent, type RefObject } from 'react'
+import { type FormEvent, type RefObject, useMemo } from 'react'
 import { AlertTriangle, LoaderCircle, MessageSquareText, RotateCcw, X } from 'lucide-react'
 import type { UIMessage } from 'ai'
 import { ChatComposer, ThinkingBubble } from './composer'
@@ -8,9 +8,11 @@ import { ReadingRoomDashboard } from './dashboard'
 import type { ReadingRoomChat } from './chat-state'
 import type { AgentRunRecord } from './agent-runs'
 import { MessageBubble, QueuedMessageBubble } from './tool-rendering'
+import { toolDurationsFromEvents } from './tool-rendering-model'
 import { messageText } from './messages'
-import { formatLlmUsageLine } from '@wyckoff/shared'
+import { formatElapsedMs, formatLlmUsageLine, localizeRunEventLabel } from '@wyckoff/shared'
 import type { ChatRunStatus, LlmUsageMetrics, MarketWatchSnapshot, PinStockInput, QueuedMessage, ReadingRoomTab, RunCheckpoint, RunRecord, WatchItem } from './types'
+import { useElapsedMs } from './use-elapsed-ms'
 import { WatchlistPanelView } from './watchlist'
 
 interface ChatMessagesProps {
@@ -205,10 +207,13 @@ function ChatTranscript({
   onResumeRun: () => void
   onClearRunCheckpoint: () => void
 }) {
+  const toolDurations = useMemo(() => toolDurationsFromEvents(runCheckpoint?.events), [runCheckpoint?.events])
+  const stageStartedAt = modelStatus?.kind === 'stage' && modelStatus.state === 'started' ? modelStatus.startedAt : undefined
+  const stageElapsedMs = useElapsedMs(loading && stageStartedAt != null, stageStartedAt)
   if (chat.messages.length === 0 && !loading && queuedMessages.length === 0 && !runCheckpoint) return <EmptyChatPanel />
   return (
     <div className="space-y-5 pb-4 animate-fade-in-up">
-      {modelStatus && <ModelStatusBanner status={modelStatus} />}
+      {modelStatus && <ModelStatusBanner status={modelStatus} elapsedMs={stageElapsedMs} />}
       {llmUsage && <LlmUsageBanner usage={llmUsage} />}
       {!loading && runCheckpoint && runCheckpoint.status !== 'completed' && (
         <RunRecoveryBanner checkpoint={runCheckpoint} onResume={onResumeRun} onClear={onClearRunCheckpoint} />
@@ -230,6 +235,7 @@ function ChatTranscript({
             key={message.id}
             message={message}
             isActive={message.id === activeAssistantId}
+            toolDurations={toolDurations}
             approve={(id) => void chat.addToolApprovalResponse({ id, approved: true })}
             deny={(id) => void chat.addToolApprovalResponse({ id, approved: false })}
             onPinStock={onPinStock}
@@ -240,19 +246,21 @@ function ChatTranscript({
         )
       })}
       {queuedMessages.map((message, index) => <QueuedMessageBubble key={message.id} message={message} index={index + 1} />)}
-      {loading && <ThinkingBubble />}
+      {loading && <ThinkingBubble status={modelStatus} elapsedMs={stageElapsedMs} />}
     </div>
   )
 }
 
 function RunRecoveryBanner({ checkpoint, onResume, onClear }: { checkpoint: RunCheckpoint; onResume: () => void; onClear: () => void }) {
   const lastEvent = checkpoint.events.at(-1)
+  const lastEventLabel = lastEvent ? localizeRunEventLabel(lastEvent.label, lastEvent.toolName) : ''
+  const durationNote = lastEvent?.durationMs != null ? `（耗时 ${formatElapsedMs(lastEvent.durationMs)}）` : ''
   return (
     <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-3 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-100">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="font-medium">上一轮分析可能在中途断开</div>
-          <div className="mt-1 text-sky-800/80 dark:text-sky-100/80">已记录 {checkpoint.events.length} 个执行事件{lastEvent ? `，停在：${lastEvent.label}` : ''}。继续时会复用当前对话，尽量避免重复已完成的数据读取。</div>
+          <div className="mt-1 text-sky-800/80 dark:text-sky-100/80">已记录 {checkpoint.events.length} 个执行事件{lastEventLabel ? `，停在：${lastEventLabel}${durationNote}` : ''}。继续时会复用当前对话，尽量避免重复已完成的数据读取。</div>
         </div>
         <button type="button" onClick={onClear} aria-label="关闭恢复提示" className="shrink-0 rounded p-1 text-sky-700 hover:bg-sky-100 dark:text-sky-200 dark:hover:bg-sky-500/20"><X size={14} /></button>
       </div>
@@ -261,15 +269,18 @@ function RunRecoveryBanner({ checkpoint, onResume, onClear }: { checkpoint: RunC
   )
 }
 
-function ModelStatusBanner({ status }: { status: ChatRunStatus }) {
+function ModelStatusBanner({ status, elapsedMs }: { status: ChatRunStatus; elapsedMs: number }) {
   if (status.kind === 'stage') {
     return (
-      <div className="flex items-center gap-2 border-l-2 border-primary px-3 py-1.5 text-xs text-muted-foreground" role="status" aria-live="polite">
+      <div className="flex flex-wrap items-center gap-2 border-l-2 border-primary px-3 py-1.5 text-xs text-muted-foreground" role="status" aria-live="polite">
         <LoaderCircle size={14} className="shrink-0 animate-spin text-primary" />
         <span className="font-medium text-foreground">{status.message || '正在分析'}</span>
+        {status.source && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{status.source}</span>}
         <span className="h-1 w-1 shrink-0 rounded-full bg-border" aria-hidden="true" />
         <span className="min-w-0 truncate">{status.model}</span>
-        <span className="ml-auto shrink-0 text-[11px] text-muted-foreground/70">执行中</span>
+        <span className="ml-auto shrink-0 tabular-nums text-[11px] text-muted-foreground/80">
+          {elapsedMs > 0 ? `已用 ${formatElapsedMs(elapsedMs)}` : '执行中'}
+        </span>
       </div>
     )
   }

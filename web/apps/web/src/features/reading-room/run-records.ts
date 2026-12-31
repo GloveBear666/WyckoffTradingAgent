@@ -47,6 +47,7 @@ function findRelatedAssistant(messages: UIMessage[], userIndex: number): UIMessa
 function runRecordStatus(message: UIMessage | null): { label: string; toneClass: string } {
   if (!message) return { label: '等待中', toneClass: 'bg-muted text-muted-foreground' }
   const parts = message.parts as MessagePart[]
+  if (parts.some((part) => isToolPart(part) && part.state === 'approval-requested')) return { label: '等待确认', toneClass: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-200' }
   if (parts.some((part) => isToolPart(part) && isRunningTool(part))) return { label: '运行中', toneClass: 'bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-200' }
   if (parts.some((part) => isToolPart(part) && part.state === 'output-error')) return { label: '部分失败', toneClass: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-200' }
   return { label: '完成', toneClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-200' }

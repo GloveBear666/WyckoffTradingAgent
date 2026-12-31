@@ -203,17 +203,22 @@ function toPosition(row: Record<string, unknown>, prev?: SelfHostPosition): Self
 function createSelectQuery(env: Env | undefined, table: string, defaultUserId: string) {
   const filters: Record<string, unknown> = {}
   const gts: Array<[string, number]> = []
+  const ins: Array<[string, Set<unknown>]> = []
   const query = {
     eq(col: string, val: unknown) {
       filters[col] = val
+      return query
+    },
+    in(col: string, values: unknown[]) {
+      ins.push([col, new Set(values)])
       return query
     },
     gt(col: string, val: number) {
       gts.push([col, Number(val)])
       return query
     },
-    order() { return query },
-    limit() { return query },
+    order(_col?: string, _opts?: { ascending?: boolean }) { return query },
+    limit(_count?: number) { return query },
     async single() {
       const uid = userIdFromFilter(filters, defaultUserId)
       if (table === 'user_settings') {
@@ -236,8 +241,10 @@ function createSelectQuery(env: Env | undefined, table: string, defaultUserId: s
         if (table === 'portfolio_positions') {
           const p = await loadSelfHostPortfolio(env, userIdFromFilter(filters, defaultUserId))
           const rows = p.positions.filter((pos) => {
+            const record = pos as unknown as Record<string, unknown>
             if (typeof filters.code === 'string' && pos.code !== filters.code) return false
-            return gts.every(([col, min]) => Number((pos as unknown as Record<string, unknown>)[col] ?? 0) > min)
+            if (!ins.every(([col, allowed]) => allowed.has(record[col]))) return false
+            return gts.every(([col, min]) => Number(record[col] ?? 0) > min)
           })
           return { data: rows, error: null }
         }

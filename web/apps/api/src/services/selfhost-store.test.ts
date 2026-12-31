@@ -70,4 +70,54 @@ describe('selfhost-store', () => {
     const afterDelete = await loadSelfHostPortfolio(env, 'selfhost-local')
     expect(afterDelete.positions).toHaveLength(0)
   })
+
+  it('supports chaining .in() across portfolio_positions and missing historical tables', async () => {
+    const env = { SELFHOST_MODE: 'true' }
+    const db = createSelfHostDbAdapter(env, 'selfhost-local')
+
+    await db.from('portfolio_positions').insert({
+      portfolio_id: 'USER_LIVE:selfhost-local',
+      code: 'NASDAQ:AAPL',
+      name: 'Apple',
+      shares: 10,
+      cost_price: 200,
+      buy_dt: '2026-01-10',
+    })
+    await db.from('portfolio_positions').insert({
+      portfolio_id: 'USER_LIVE:selfhost-local',
+      code: 'NASDAQ:NVDA',
+      name: 'Nvidia',
+      shares: 4,
+      cost_price: 130,
+      buy_dt: '2026-01-12',
+    })
+    await db.from('portfolio_positions').insert({
+      portfolio_id: 'USER_LIVE:selfhost-local',
+      code: 'BINANCE:BTCUSDT',
+      name: 'Bitcoin',
+      shares: 0.1,
+      cost_price: 90000,
+      buy_dt: '2026-01-14',
+    })
+
+    const matched = await db
+      .from('portfolio_positions')
+      .select('code')
+      .in('code', ['NASDAQ:AAPL', 'BINANCE:BTCUSDT'])
+      .order('buy_dt', { ascending: false })
+      .limit(10)
+    expect(matched.error).toBeNull()
+    expect((matched.data as Array<{ code: string }>).map((row) => row.code)).toEqual(['NASDAQ:AAPL', 'BINANCE:BTCUSDT'])
+
+    const none = await db.from('portfolio_positions').select('code').in('code', [])
+    expect(none.data).toEqual([])
+
+    const signalPending = await db
+      .from('signal_pending')
+      .select('code,status')
+      .in('status', ['pending', 'survived', 'confirmed'])
+      .order('signal_date', { ascending: false })
+      .limit(20)
+    expect(signalPending).toEqual({ data: [], error: null })
+  })
 })

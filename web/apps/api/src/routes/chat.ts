@@ -46,6 +46,13 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { Env } from '../app'
 import { authMiddleware, createUserSupabase as createAuthUserSupabase, type AuthContext } from '../middleware/auth'
+import { isSelfHostMode } from '../services/selfhost-store'
+import {
+  createStreamProgressTracker,
+  withToolTimeout,
+  type StreamRunEventPayload,
+  type StreamStageProgressPayload,
+} from '../services/chat-progress'
 import { chatRateLimitMiddleware } from '../middleware/rate-limit'
 import {
   CHAT_CONTINUATION_PROMPT,
@@ -92,7 +99,7 @@ export function createChatRoutes(sandboxToolsBuilder: SandboxToolsBuilder = asyn
       execute: ({ writer }) => runChatWithResilience({
         writer,
         configs,
-        deps: createToolDeps(supabase),
+        deps: createToolDeps(supabase, c.env),
         userId: auth.userId,
         accessToken: auth.accessToken,
         messages,
@@ -176,8 +183,8 @@ export function createUserSupabase(env: Env, accessToken: string): ToolDeps['sup
   return createAuthUserSupabase(env, accessToken) as unknown as ToolDeps['supabase']
 }
 
-function createToolDeps(supabase: ToolDeps['supabase']): ToolDeps {
-  return { supabase, fetch: createToolFetch(), generateText }
+function createToolDeps(supabase: ToolDeps['supabase'], env: Env): ToolDeps {
+  return { supabase, fetch: createToolFetch(), generateText, selfHost: isSelfHostMode(env) }
 }
 
 function createProviderFetch(
@@ -441,6 +448,7 @@ async function runChatSegment(
   maxSteps: number,
   segmentIndex: number,
   resolved: ReturnType<typeof resolveChatLanguageModel>,
+  modelName: string,
 ) {
   const result = streamText({
     model: resolved.model,
@@ -466,6 +474,11 @@ async function runChatSegment(
   let outputStarted = false
   const streamStartedAt = Date.now()
   const generationClock = createModelGenerationClock(streamStartedAt)
+  const progressTracker = createStreamProgressTracker({
+    model: modelName,
+    onStage: (progress) => writeStageProgress(args.writer, progress),
+    onEvent: (event) => writeRunEvent(args, event),
+  })
 
   for await (const chunk of result.toUIMessageStream({
     onError: (error) => { throw error },
@@ -478,7 +491,7 @@ async function runChatSegment(
     if (chunk.type === 'tool-input-error') hasIncompleteToolCall = true
     if (chunk.type === 'tool-approval-request') hasToolApproval = true
     generationClock.onChunkType(chunk.type)
-    writeChunkRunEvent(args, chunk)
+    progressTracker.handleChunk(chunk)
     pending.push(chunk)
     if (isVisibleChatChunk(chunk)) {
       outputStarted = true
@@ -578,7 +591,14 @@ async function buildTurnModelMessages(
 
 async function runChatAttempt(args: ChatResilienceArgs, config: ChatModelConfig, marketWatchContext: string, sessionClockContext: string): Promise<void> {
   writeRunEvent(args, { type: 'model_started', label: `开始使用 ${config.model}` })
-  writeStageProgress(args.writer, { stage: 'model', state: 'started', message: '正在分析', model: config.model })
+  writeStageProgress(args.writer, {
+    stage: 'model',
+    state: 'started',
+    phase: 'thinking',
+    message: '正在理解请求',
+    startedAt: Date.now(),
+    model: config.model,
+  })
   let succeeded = false
   let outputStarted = false
   try {
@@ -605,6 +625,7 @@ async function runChatAttempt(args: ChatResilienceArgs, config: ChatModelConfig,
         segmentMaxSteps,
         segmentIndex,
         resolved,
+        config.model,
       )
 
       if (segment.outputStarted) {
@@ -671,7 +692,7 @@ function writeModelStatus(writer: ChatResilienceArgs['writer'], status: { phase:
 
 function writeStageProgress(
   writer: ChatResilienceArgs['writer'],
-  progress: { stage: 'model'; state: 'started' | 'completed'; message?: string; success?: boolean; model: string },
+  progress: StreamStageProgressPayload,
 ): void {
   writer.write({ type: 'data-stage-progress', data: { kind: 'stage', ...progress }, transient: true } as never)
 }
@@ -680,21 +701,9 @@ function writeMarketWatchStatus(writer: ChatResilienceArgs['writer'], snapshot: 
   writer.write({ type: 'data-market-watch', data: snapshot, transient: true } as never)
 }
 
-function writeChunkRunEvent(args: ChatResilienceArgs, chunk: UIMessageChunk): void {
-  if (chunk.type === 'tool-input-start') {
-    writeRunEvent(args, { type: 'tool_started', label: `读取 ${chunk.toolName}`, toolName: chunk.toolName })
-  } else if (chunk.type === 'tool-output-available') {
-    writeRunEvent(args, { type: 'tool_completed', label: '数据读取完成', toolCallId: chunk.toolCallId })
-  } else if (chunk.type === 'tool-output-error') {
-    writeRunEvent(args, { type: 'tool_failed', label: '数据读取失败', toolCallId: chunk.toolCallId })
-  } else if (chunk.type === 'text-start') {
-    writeRunEvent(args, { type: 'answer_started', label: '开始生成结论' })
-  }
-}
-
 function writeRunEvent(
   args: ChatResilienceArgs,
-  event: { type: string; label: string; toolName?: string; toolCallId?: string },
+  event: StreamRunEventPayload,
 ): void {
   args.sequence += 1
   args.writer.write({
@@ -706,6 +715,8 @@ function writeRunEvent(
       label: event.label,
       toolName: event.toolName,
       toolCallId: event.toolCallId,
+      durationMs: event.durationMs,
+      errorMessage: event.errorMessage,
       timestamp: new Date().toISOString(),
     },
     transient: true,
@@ -725,31 +736,34 @@ async function waitForRetry(attempt: number, signal: AbortSignal): Promise<void>
   })
 }
 
+const READ_TOOL_TIMEOUT_MS = 25_000
+const LLM_TOOL_TIMEOUT_MS = 120_000
+
 function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
   return {
-    search_stock: tool({ description: '搜索股票，支持代码或名称。', inputSchema: z.object({ query: z.string() }), execute: ({ query }) => execSearchStock(deps, userId, query) }),
-    view_portfolio: tool({ description: '查看用户当前持仓列表和可用资金。', inputSchema: z.object({}), execute: () => execViewPortfolio(deps, userId) }),
-    market_overview: tool({ description: '查看当前/最新大盘行情信号。', inputSchema: z.object({}), execute: () => execMarketOverview(deps) }),
-    market_history: tool({ description: '回看美股/加密货币基准过去N个交易日K线（TradingView），分析量价关系和威科夫阶段。', inputSchema: z.object({ days: z.number().nullable(), index: z.enum(['spy', 'qqq', 'iwm', 'vix', 'btc', 'eth']).nullable() }), execute: ({ days, index }) => execMarketHistory(deps, userId, model, days ?? 100, index ?? 'spy') }),
-    query_recommendations: tool({ description: '查询形态复盘记录。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => execQueryRecommendations(deps, limit) }),
-    query_attribution: tool({ description: '查询远端策略归因治理器、operator_summary、latest_policy_display、latest_execution_summary、promotion_checklist 和 latest_operations；本地 --no-write 报告需走 CLI/MCP。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => execQueryAttribution(deps, limit) }),
+    search_stock: tool({ description: '搜索股票，支持代码或名称。', inputSchema: z.object({ query: z.string() }), execute: ({ query }) => withToolTimeout('search_stock', READ_TOOL_TIMEOUT_MS, () => execSearchStock(deps, userId, query)) }),
+    view_portfolio: tool({ description: '查看用户当前持仓列表和可用资金。', inputSchema: z.object({}), execute: () => withToolTimeout('view_portfolio', READ_TOOL_TIMEOUT_MS, () => execViewPortfolio(deps, userId)) }),
+    market_overview: tool({ description: '查看当前/最新大盘行情信号。', inputSchema: z.object({}), execute: () => withToolTimeout('market_overview', READ_TOOL_TIMEOUT_MS, () => execMarketOverview(deps)) }),
+    market_history: tool({ description: '回看美股/加密货币基准过去N个交易日K线（TradingView），分析量价关系和威科夫阶段。', inputSchema: z.object({ days: z.number().nullable(), index: z.enum(['spy', 'qqq', 'iwm', 'vix', 'btc', 'eth']).nullable() }), execute: ({ days, index }) => withToolTimeout('market_history', LLM_TOOL_TIMEOUT_MS, () => execMarketHistory(deps, userId, model, days ?? 100, index ?? 'spy')) }),
+    query_recommendations: tool({ description: '查询形态复盘记录。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => withToolTimeout('query_recommendations', READ_TOOL_TIMEOUT_MS, () => execQueryRecommendations(deps, limit)) }),
+    query_attribution: tool({ description: '查询远端策略归因治理器、operator_summary、latest_policy_display、latest_execution_summary、promotion_checklist 和 latest_operations；本地 --no-write 报告需走 CLI/MCP。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => withToolTimeout('query_attribution', READ_TOOL_TIMEOUT_MS, () => execQueryAttribution(deps, limit)) }),
   }
 }
 
 function buildPortfolioTools(deps: ToolDeps, userId: string) {
   return {
     plan_portfolio_update: tool({ description: '生成调仓方案（不执行）。', inputSchema: PORTFOLIO_UPDATE_SCHEMA.extend({ reason: z.string().nullable() }), execute: formatPortfolioPlan }),
-    execute_portfolio_update: tool({ description: '执行调仓。此工具必须经过用户审批。新增必须带合法建仓日 buy_dt（YYYYMMDD 或 YYYY-MM-DD），改股数/成本不要传 buy_dt；update 目标不存在时报错，不会新建。', inputSchema: PORTFOLIO_UPDATE_SCHEMA, needsApproval: true, execute: ({ action, code, name, shares, cost_price, stop_loss, buy_dt }) => execExecutePortfolioUpdate(deps, userId, action, code, name, shares, cost_price, stop_loss, buy_dt) }),
+    execute_portfolio_update: tool({ description: '执行调仓。此工具必须经过用户审批。新增必须带合法建仓日 buy_dt（YYYYMMDD 或 YYYY-MM-DD），改股数/成本不要传 buy_dt；update 目标不存在时报错，不会新建。', inputSchema: PORTFOLIO_UPDATE_SCHEMA, needsApproval: true, execute: ({ action, code, name, shares, cost_price, stop_loss, buy_dt }) => withToolTimeout('execute_portfolio_update', READ_TOOL_TIMEOUT_MS, () => execExecutePortfolioUpdate(deps, userId, action, code, name, shares, cost_price, stop_loss, buy_dt)) }),
   }
 }
 
 function buildAnalysisTools(deps: ToolDeps, userId: string, config: LLMToolConfig, model: unknown) {
   return {
-    analyze_stock: tool({ description: '对单只股票做威科夫深度诊断。', inputSchema: z.object({ code: z.string(), name: z.string().nullable() }), outputSchema: ANALYZE_STOCK_OUTPUT_SCHEMA, execute: ({ code, name }) => execAnalyzeStock(deps, userId, config, model, code, name) }),
-    screen_stocks: tool({ description: '查看最新一期漏斗选股结果。', inputSchema: z.object({}), outputSchema: SCREEN_RESULT_OUTPUT_SCHEMA, execute: () => execScreenStocks(deps) }),
-    generate_ai_report: tool({ description: '为指定股票生成威科夫深度研报。', inputSchema: z.object({ codes: z.array(z.string()) }), execute: ({ codes }) => execGenerateAiReport(deps, userId, config, model, codes) }),
-    generate_strategy_decision: tool({ description: '基于当前持仓和市场状态给出操作建议。', inputSchema: z.object({}), outputSchema: STRATEGY_DECISION_OUTPUT_SCHEMA, execute: () => execStrategyDecision(deps, userId, model) }),
-    intraday_analysis: tool({ description: '盘中多周期分析。', inputSchema: z.object({ code: z.string() }), execute: ({ code }) => execIntradayAnalysis(deps, userId, code) }),
+    analyze_stock: tool({ description: '对单只股票做威科夫深度诊断。', inputSchema: z.object({ code: z.string(), name: z.string().nullable() }), outputSchema: ANALYZE_STOCK_OUTPUT_SCHEMA, execute: ({ code, name }) => withToolTimeout('analyze_stock', LLM_TOOL_TIMEOUT_MS, () => execAnalyzeStock(deps, userId, config, model, code, name)) }),
+    screen_stocks: tool({ description: '查看最新一期漏斗选股结果。', inputSchema: z.object({}), outputSchema: SCREEN_RESULT_OUTPUT_SCHEMA, execute: () => withToolTimeout('screen_stocks', READ_TOOL_TIMEOUT_MS, () => execScreenStocks(deps)) }),
+    generate_ai_report: tool({ description: '为指定股票生成威科夫深度研报。', inputSchema: z.object({ codes: z.array(z.string()) }), execute: ({ codes }) => withToolTimeout('generate_ai_report', LLM_TOOL_TIMEOUT_MS, () => execGenerateAiReport(deps, userId, config, model, codes)) }),
+    generate_strategy_decision: tool({ description: '基于当前持仓和市场状态给出操作建议。', inputSchema: z.object({}), outputSchema: STRATEGY_DECISION_OUTPUT_SCHEMA, execute: () => withToolTimeout('generate_strategy_decision', LLM_TOOL_TIMEOUT_MS, () => execStrategyDecision(deps, userId, model)) }),
+    intraday_analysis: tool({ description: '盘中多周期分析。', inputSchema: z.object({ code: z.string() }), execute: ({ code }) => withToolTimeout('intraday_analysis', READ_TOOL_TIMEOUT_MS, () => execIntradayAnalysis(deps, userId, code)) }),
   }
 }
 
