@@ -528,7 +528,9 @@ def fetch_tv_bars(
                     continue
                 pkt = json.loads(frame)
                 if pkt.get("m") == "symbol_error":
-                    raise RuntimeError(f"TradingView 标的无效: {tv_symbol}（请填写股票代码如 GOOGL/NVDA 而非公司名称；若为付费交易所标的请检查订阅权限）")
+                    raise RuntimeError(
+                        f"TradingView 标的无效: {tv_symbol}（请填写股票代码如 GOOGL/NVDA 而非公司名称；若为付费交易所标的请检查订阅权限）"
+                    )
                 for row in _extract_bars_from_packet(pkt):
                     if len(row) >= 5:
                         collected_by_ts[float(row[0])] = row
