@@ -81,6 +81,7 @@ export {
   TV_WS_URL,
   assertSupportedTvSymbol,
   detectTradingViewMarket,
+  dropIncompleteCryptoBars,
   fetchTradingViewBars,
   fetchTradingViewFundamentals,
   fetchTradingViewOverview,
@@ -94,6 +95,7 @@ export {
   verifyTradingViewAuth,
 } from './tradingview'
 export type {
+  CompletedBarsResult,
   TradingViewAuthConfig,
   TradingViewAuthStatus,
   TradingViewBar,

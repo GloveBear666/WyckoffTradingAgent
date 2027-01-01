@@ -1,4 +1,4 @@
-import { buildKlineDataQuality, isSupportedKlineCode, normalizePortfolioCode } from '@wyckoff/shared'
+import { TV_MAX_BARS, buildKlineDataQuality, detectTradingViewMarket, dropIncompleteCryptoBars, isSupportedKlineCode, normalizePortfolioCode } from '@wyckoff/shared'
 import type { KlineDataQuality, KlineRow } from '@wyckoff/shared'
 
 import { apiFetch } from './api-url'
@@ -62,14 +62,19 @@ export async function fetchKlineWithQuality(
   _userId = '',
   options: { bars?: number; interval?: string; session?: 'regular' | 'extended' } = {},
 ): Promise<{ data: KlineRow[]; quality: KlineDataQuality }> {
-  const bars = Math.max(10, Math.min(Math.trunc(options.bars ?? 320), 10_000))
+  const bars = Math.max(10, Math.min(Math.trunc(options.bars ?? 320), TV_MAX_BARS))
   const interval = options.interval || '1D'
   const session = options.session === 'extended' ? 'extended' : 'regular'
-  const rows = await fetchKlineViaTradingView(code, bars, interval, session)
-  if (!rows.length) {
+  const isCrypto = isSupportedKlineCode(code) && detectTradingViewMarket(code) === 'crypto'
+  const fetchBars = isCrypto ? Math.min(bars + 1, TV_MAX_BARS) : bars
+  const rawRows = await fetchKlineViaTradingView(code, fetchBars, interval, session)
+  if (!rawRows.length) {
     throw new Error(`无法从 TradingView 获取 ${code} 的 K 线数据，请检查标的代码或 TradingView 订阅状态。`)
   }
-  return { data: rows, quality: buildKlineDataQuality('tradingview', bars, rows) }
+  const completed = dropIncompleteCryptoBars(code, rawRows, interval)
+  const rows = completed.bars.slice(-bars)
+  const excludedDate = completed.excludedDates.at(-1) ?? null
+  return { data: rows, quality: buildKlineDataQuality('tradingview', bars, rows, false, excludedDate) }
 }
 
 export async function fetchKline(

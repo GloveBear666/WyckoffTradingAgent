@@ -3,6 +3,9 @@ import { Output } from 'ai'
 import type { generateText as GenerateTextFn } from 'ai'
 import { z } from 'zod'
 import {
+  TV_MAX_BARS,
+  detectTradingViewMarket,
+  dropIncompleteCryptoBars,
   fetchTradingViewBars,
   fetchTradingViewOverview,
   fetchTradingViewQuotes,
@@ -81,6 +84,7 @@ export interface KlineDataQuality {
   returnedRows: number
   isComplete: boolean
   fallbackUsed: boolean
+  excludedIncompleteDate?: string | null
 }
 
 export function buildKlineDataQuality(
@@ -88,6 +92,7 @@ export function buildKlineDataQuality(
   requestedRows: number,
   rows: KlineRow[],
   fallbackUsed = false,
+  excludedIncompleteDate: string | null = null,
 ): KlineDataQuality {
   const dates = rows.map((row) => row.date).filter(Boolean).sort()
   return {
@@ -99,6 +104,7 @@ export function buildKlineDataQuality(
     returnedRows: rows.length,
     isComplete: rows.length >= requestedRows,
     fallbackUsed,
+    ...(excludedIncompleteDate ? { excludedIncompleteDate } : {}),
   }
 }
 
@@ -122,6 +128,7 @@ export const ANALYZE_STOCK_OUTPUT_SCHEMA = z.object({
     returnedRows: z.number(),
     isComplete: z.boolean(),
     fallbackUsed: z.boolean(),
+    excludedIncompleteDate: z.string().nullable().optional(),
   }).nullable().optional(),
   context_pack: ANALYSIS_CONTEXT_PACK_SCHEMA.nullable().optional(),
   chart_plan: WYCKOFF_CHART_PLAN_SCHEMA.nullable().optional(),
@@ -311,8 +318,10 @@ export async function fetchKlineForAgentWithQuality(
     const auth = keys.tradingviewSessionId
       ? { sessionId: keys.tradingviewSessionId || undefined, sessionIdSign: keys.tradingviewSessionSign || undefined }
       : undefined
-    const bars = await fetchTradingViewBars({ symbol: code, interval: '1D', bars: 320, auth })
-    const rows: KlineRow[] = bars.map((b) => ({
+    const requestedBars = 320
+    const fetchBars = detectTradingViewMarket(code) === 'crypto' ? Math.min(requestedBars + 1, TV_MAX_BARS) : requestedBars
+    const bars = await fetchTradingViewBars({ symbol: code, interval: '1D', bars: fetchBars, auth })
+    const mapped: KlineRow[] = bars.map((b) => ({
       date: b.date,
       open: b.open,
       high: b.high,
@@ -320,7 +329,10 @@ export async function fetchKlineForAgentWithQuality(
       close: b.close,
       volume: b.volume,
     }))
-    if (rows.length) return { rows, quality: buildKlineDataQuality('tradingview', 320, rows) }
+    const completed = dropIncompleteCryptoBars(code, mapped, '1D')
+    const rows = completed.bars.slice(-requestedBars)
+    const excludedDate = completed.excludedDates.at(-1) ?? null
+    if (rows.length) return { rows, quality: buildKlineDataQuality('tradingview', requestedBars, rows, false, excludedDate) }
   } catch { /* fallthrough */ }
   return { rows: [], quality: buildKlineDataQuality('none', 320, []) }
 }
@@ -1272,7 +1284,7 @@ export async function execAnalyzeStock(
   ))
   const digest = [
     `数据来源：${quality.source === 'tradingview' ? 'TradingView' : quality.source}`,
-    `数据覆盖：${quality.coverageStart || '未知'} 至 ${quality.coverageEnd || '未知'}；最新交易日：${quality.latestTradingDate || '未知'}；返回 ${quality.returnedRows}/${quality.requestedRows} 根${quality.fallbackUsed ? '；已发生数据源回退' : ''}`,
+    `数据覆盖：${quality.coverageStart || '未知'} 至 ${quality.coverageEnd || '未知'}；最新交易日：${quality.latestTradingDate || '未知'}；返回 ${quality.returnedRows}/${quality.requestedRows} 根${quality.excludedIncompleteDate ? `；已排除未完成K线 ${quality.excludedIncompleteDate}（UTC 未收盘）` : ''}${quality.fallbackUsed ? '；已发生数据源回退' : ''}`,
     buildKlineDigest(kline),
     basisNote,
   ].join('\n')
@@ -1437,15 +1449,19 @@ export async function execGenerateAiReport(
 
   const results: string[] = []
   for (const code of codes.slice(0, 3)) {
-    const [kline, valueSnapshot] = await Promise.all([
-      fetchKlineForAgent(deps, code, keys, userId),
+    const [klineResult, valueSnapshot] = await Promise.all([
+      fetchKlineForAgentWithQuality(deps, code, keys, userId),
       fetchValueSnapshotForAgent(deps, code, keys).catch((): ValueSnapshot => ({ symbol: code, source: 'none', metrics: null, reason: 'not-found' })),
     ])
+    const { rows: kline, quality } = klineResult
     if (kline.length === 0) {
       results.push(`## ${code}\n无法获取K线数据。美股/加密货币请使用 TradingView 标准代码（如 NASDAQ:AAPL、NVDA、BINANCE:BTCUSDT、ETH-USD）。\n`)
       continue
     }
-    const digest = buildKlineDigest(kline)
+    const excludedNote = quality.excludedIncompleteDate
+      ? `已排除未完成K线 ${quality.excludedIncompleteDate}（UTC 未收盘），以下仅基于已收盘K线。\n`
+      : ''
+    const digest = `${excludedNote}${buildKlineDigest(kline)}`
     const valueDigest = buildValueAgentDigest(valueSnapshot)
     const result = await deps.generateText({
       model: model as Parameters<typeof GenerateTextFn>[0]['model'],

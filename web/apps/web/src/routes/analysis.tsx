@@ -430,9 +430,10 @@ function KlineSection({ symbol, name, klineData, interval = '1D', session = 'reg
 function DataQualityBadge({ quality }: { quality: KlineDataQuality }) {
   const source = quality.source === 'tradingview' ? 'TradingView' : quality.source === 'mixed' ? '多源' : '无来源'
   const coverage = quality.coverageStart && quality.coverageEnd ? `${quality.coverageStart} 至 ${quality.coverageEnd}` : '无覆盖区间'
+  const excluded = quality.excludedIncompleteDate ? `；已排除未完成 K 线：${quality.excludedIncompleteDate}（UTC）` : ''
   return (
-    <span title={`来源：${source}；覆盖：${coverage}；最新交易日：${quality.latestTradingDate || '未知'}`} className={`rounded-full border px-2.5 py-1 text-xs ${quality.isComplete ? 'border-border text-muted-foreground' : 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'}`}>
-      {source} · {quality.latestTradingDate || '未知'}{quality.fallbackUsed ? ' · 已回退' : ''}
+    <span title={`来源：${source}；覆盖：${coverage}；最新交易日：${quality.latestTradingDate || '未知'}${excluded}`} className={`rounded-full border px-2.5 py-1 text-xs ${quality.isComplete ? 'border-border text-muted-foreground' : 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'}`}>
+      {source} · {quality.latestTradingDate || '未知'}{quality.excludedIncompleteDate ? ' · 已排除未完成' : ''}{quality.fallbackUsed ? ' · 已回退' : ''}
     </span>
   )
 }
@@ -602,8 +603,9 @@ function buildKlinePayload(
   const ma50 = data.length >= 50 ? avg(data.slice(-50).map((d) => d.close)) : 0
   const csvWindow = data.slice(-320)
 
+  const excludedNote = quality.excludedIncompleteDate ? `；已排除未完成K线=${quality.excludedIncompleteDate}(UTC未收盘)` : ''
   const summary = [
-    `K线数据摘要（周期=${interval}，时段=${session === 'extended' ? '盘前盘后扩展' : '常规'}，图表共${data.length}根，按日期升序；来源=${quality.source}；最新=${quality.latestTradingDate || '未知'}）：`,
+    `K线数据摘要（周期=${interval}，时段=${session === 'extended' ? '盘前盘后扩展' : '常规'}，图表共${data.length}根，按日期升序；来源=${quality.source}；最新=${quality.latestTradingDate || '未知'}${excludedNote}）：`,
     `最新收盘：${last.close.toFixed(2)}`,
     `MA5=${ma5.toFixed(2)} MA20=${ma20.toFixed(2)}${ma50 ? ` MA50=${ma50.toFixed(2)}` : ''}`,
     `近20根最高：${Math.max(...prev20.map((d) => d.high)).toFixed(2)}`,

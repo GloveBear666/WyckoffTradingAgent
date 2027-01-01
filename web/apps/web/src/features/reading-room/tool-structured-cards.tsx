@@ -88,6 +88,7 @@ function DataQualityLine({ quality }: { quality: KlineDataQuality }) {
       <span>数据依据：{source}</span>
       <span>覆盖 {coverage}</span>
       <span>最新 {quality.latestTradingDate || '未知'}</span>
+      {quality.excludedIncompleteDate && <span>已排除未完成 {quality.excludedIncompleteDate}</span>}
       {quality.fallbackUsed && <span className="text-amber-700 dark:text-amber-200">已使用回退源</span>}
     </div>
   )

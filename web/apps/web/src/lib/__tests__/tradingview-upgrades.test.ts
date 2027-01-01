@@ -4,6 +4,8 @@ import {
   TV_PRO_WS_URL,
   TV_SCANNER_GLOBAL,
   TV_WS_URL,
+  detectTradingViewMarket,
+  dropIncompleteCryptoBars,
   fetchTradingViewBars,
   fetchTradingViewFundamentals,
   fetchTradingViewOverview,
@@ -173,5 +175,61 @@ describe('TradingView Essential & Scanner upgrades', () => {
     } finally {
       globalThis.WebSocket = origWs
     }
+  })
+
+  it('drops incomplete 24/7 crypto bars across intervals without touching US equities', () => {
+    const now = Date.parse('2027-01-01T09:20:00Z')
+    const daily = [
+      { date: '2026-12-30' },
+      { date: '2026-12-31' },
+      { date: '2027-01-01' },
+    ]
+    for (const sym of ['BTCUSDT', 'BINANCE:BTCUSDT', 'OKX:ETHUSDT', 'BINANCE:BTCUSDT.P', 'COINBASE:BTCUSD']) {
+      expect(detectTradingViewMarket(sym)).toBe('crypto')
+      const res = dropIncompleteCryptoBars(sym, daily, '1D', now)
+      expect(res.bars.map((b) => b.date)).toEqual(['2026-12-30', '2026-12-31'])
+      expect(res.excludedDates).toEqual(['2027-01-01'])
+    }
+
+    // Exact rollover boundary keeps the just-closed bar and drops the newly opened bar.
+    expect(dropIncompleteCryptoBars('BTCUSDT', daily, '1D', Date.parse('2027-01-01T00:00:00Z'))).toEqual({
+      bars: [{ date: '2026-12-30' }, { date: '2026-12-31' }],
+      excludedDates: ['2027-01-01'],
+    })
+
+    // Weekly, monthly, and intraday bars.
+    expect(dropIncompleteCryptoBars('BINANCE:BTCUSDT', [{ date: '2026-12-21' }, { date: '2026-12-28' }], '1W', now)).toEqual({
+      bars: [{ date: '2026-12-21' }],
+      excludedDates: ['2026-12-28'],
+    })
+    expect(dropIncompleteCryptoBars('BINANCE:BTCUSDT', [{ date: '2026-12-01' }, { date: '2027-01-01' }], '1M', now)).toEqual({
+      bars: [{ date: '2026-12-01' }],
+      excludedDates: ['2027-01-01'],
+    })
+    expect(dropIncompleteCryptoBars('BINANCE:BTCUSDT', [
+      { date: '2027-01-01 04:00:00' },
+      { date: '2027-01-01 08:00:00' },
+    ], '4h', now)).toEqual({
+      bars: [{ date: '2027-01-01 04:00:00' }],
+      excludedDates: ['2027-01-01 08:00:00'],
+    })
+    expect(dropIncompleteCryptoBars('BINANCE:BTCUSDT', [
+      { date: '2027-01-01 09:00:00' },
+      { date: '2027-01-01 09:15:00' },
+    ], '15m', now)).toEqual({
+      bars: [{ date: '2027-01-01 09:00:00' }],
+      excludedDates: ['2027-01-01 09:15:00'],
+    })
+
+    // US equities, brand-new single-bar listings, and unparseable dates are preserved.
+    expect(dropIncompleteCryptoBars('NASDAQ:GOOGL', daily, '1D', now)).toEqual({ bars: daily, excludedDates: [] })
+    expect(dropIncompleteCryptoBars('BTCUSDT', [{ date: '2027-01-01' }], '1D', now)).toEqual({
+      bars: [{ date: '2027-01-01' }],
+      excludedDates: [],
+    })
+    expect(dropIncompleteCryptoBars('BTCUSDT', [{ date: '2026-12-31' }, { date: 'bad-date' }], '1D', now)).toEqual({
+      bars: [{ date: '2026-12-31' }, { date: 'bad-date' }],
+      excludedDates: [],
+    })
   })
 })

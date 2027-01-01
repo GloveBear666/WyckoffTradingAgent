@@ -25,6 +25,7 @@ export const ANALYSIS_CONTEXT_PACK_SCHEMA = z.object({
     returnedRows: z.number(),
     isComplete: z.boolean(),
     fallbackUsed: z.boolean(),
+    excludedIncompleteDate: z.string().nullable().optional(),
   }),
   technical: z.object({
     rows: z.number(),
@@ -87,7 +88,7 @@ export function buildStockAnalysisContextPack(args: {
         source: dataQuality.source,
         identifier: symbol,
         asOf: dataQuality.latestTradingDate,
-        summary: `日线K线 ${dataQuality.returnedRows}/${dataQuality.requestedRows} 根，覆盖 ${dataQuality.coverageStart || '未知'} 至 ${dataQuality.coverageEnd || '未知'}${dataQuality.fallbackUsed ? '，发生数据源回退' : ''}`,
+        summary: `日线K线 ${dataQuality.returnedRows}/${dataQuality.requestedRows} 根，覆盖 ${dataQuality.coverageStart || '未知'} 至 ${dataQuality.coverageEnd || '未知'}${dataQuality.excludedIncompleteDate ? `，已排除未完成K线 ${dataQuality.excludedIncompleteDate}（UTC）` : ''}${dataQuality.fallbackUsed ? '，发生数据源回退' : ''}`,
       },
       {
         id: `fundamental_data:${symbol}:${valueAsOf || 'unknown'}`,
@@ -104,7 +105,7 @@ export function buildStockAnalysisContextPack(args: {
 export function formatAnalysisContextPack(pack: AnalysisContextPack): string {
   return [
     `分析上下文包 ${pack.version}：${pack.symbol}${pack.name ? ` ${pack.name}` : ''}`,
-    `行情依据：${pack.dataQuality.source}；最新交易日 ${pack.dataQuality.latestTradingDate || '未知'}；样本 ${pack.technical.rows} 根`,
+    `行情依据：${pack.dataQuality.source}；最新交易日 ${pack.dataQuality.latestTradingDate || '未知'}；样本 ${pack.technical.rows} 根${pack.dataQuality.excludedIncompleteDate ? `；已排除未完成K线 ${pack.dataQuality.excludedIncompleteDate}（UTC）` : ''}`,
     `技术摘要：最新收盘 ${formatNumber(pack.technical.latestClose)}；单日涨跌 ${formatPercent(pack.technical.changePct)}；MA20 ${formatNumber(pack.technical.ma20)}；MA50 ${formatNumber(pack.technical.ma50)}；近20日高低 ${formatNumber(pack.technical.recentHigh)} / ${formatNumber(pack.technical.recentLow)}`,
     `价值面：${pack.value.source}；报告期 ${pack.value.asOf || '未知'}；指标${pack.value.metricsAvailable ? '可用' : '不可用'}`,
     '证据：',

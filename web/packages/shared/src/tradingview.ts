@@ -280,6 +280,59 @@ function formatTvBars(rows: number[][], intraday: boolean): TradingViewBar[] {
   return out
 }
 
+export interface CompletedBarsResult<T extends { date: string }> {
+  bars: T[]
+  excludedDates: string[]
+}
+
+const BAR_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/
+
+function cryptoBarCloseMs(dateStr: string, interval: string): number | null {
+  const match = BAR_DATE_RE.exec(dateStr.trim())
+  if (!match) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4] ?? 0)
+  const minute = Number(match[5] ?? 0)
+  const second = Number(match[6] ?? 0)
+  const openMs = Date.UTC(year, month - 1, day, hour, minute, second)
+  const openDate = new Date(openMs)
+  if (openDate.getUTCFullYear() !== year || openDate.getUTCMonth() !== month - 1 || openDate.getUTCDate() !== day) {
+    return null
+  }
+  const tvInterval = INTERVAL_MAP[String(interval || '1D').trim()] || '1D'
+  if (tvInterval === '1M') return Date.UTC(year, month, 1)
+  if (tvInterval === '1W') return openMs + 7 * 86_400_000
+  if (tvInterval === '1D') return openMs + 86_400_000
+  const minutes = Number(tvInterval)
+  return Number.isFinite(minutes) && minutes > 0 ? openMs + minutes * 60_000 : null
+}
+
+/** Drop still-forming 24/7 crypto bars whose UTC close time is still in the future. */
+export function dropIncompleteCryptoBars<T extends { date: string }>(
+  symbol: string,
+  rows: T[],
+  interval = '1D',
+  nowMs = Date.now(),
+): CompletedBarsResult<T> {
+  if (!symbol.trim() || isCnAshareSymbol(symbol) || detectTradingViewMarket(symbol) !== 'crypto' || rows.length === 0) {
+    return { bars: rows, excludedDates: [] }
+  }
+  const bars: T[] = []
+  const excludedDates: string[] = []
+  for (const row of rows) {
+    const closeMs = cryptoBarCloseMs(row.date, interval)
+    if (closeMs !== null && nowMs < closeMs) {
+      excludedDates.push(row.date)
+      continue
+    }
+    bars.push(row)
+  }
+  if (bars.length === 0) return { bars: rows, excludedDates: [] }
+  return { bars, excludedDates }
+}
+
 function resolveTvWsUrl(authToken: string): string {
   const plan = extractPlanFromToken(authToken)
   return plan && plan.toLowerCase() !== 'free' ? TV_PRO_WS_URL : TV_WS_URL
