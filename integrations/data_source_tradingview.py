@@ -31,10 +31,13 @@ import requests
 logger = logging.getLogger(__name__)
 
 TV_WS_HOST = "data.tradingview.com"
+TV_PRO_WS_HOST = "prodata.tradingview.com"
 TV_WS_PATH = "/socket.io/websocket?from=chart%2F&type=chart"
 TV_ORIGIN = "https://www.tradingview.com"
 TV_SCANNER_AMERICA = "https://scanner.tradingview.com/america/scan"
 TV_SCANNER_CRYPTO = "https://scanner.tradingview.com/crypto/scan"
+TV_SCANNER_GLOBAL = "https://scanner.tradingview.com/global/scan"
+TV_MAX_BARS = 10000
 TV_SYMBOL_SEARCH = "https://symbol-search.tradingview.com/symbol_search/v3/"
 TV_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36"
 
@@ -493,31 +496,45 @@ def _extract_bars_from_packet(payload: dict[str, Any]) -> list[list[float]]:
     return []
 
 
-def fetch_tv_bars(
-    symbol: str,
-    *,
-    interval: str = "1D",
-    bars: int = 320,
-    adjust: str = "splits",
-    timeout: float = 15.0,
-) -> list[dict[str, Any]]:
-    """Fetch historical OHLCV bars from TradingView WebSocket for US stocks & crypto."""
-    tv_symbol = normalize_tv_symbol(symbol)
-    tv_interval = _INTERVAL_MAP.get(str(interval or "1D").strip(), "1D")
-    count = max(10, min(int(bars or 320), 5000))
-    auth_token = resolve_tv_auth_token()
-    session_id = _rand_session("cs")
-    sym_spec = json.dumps({"symbol": tv_symbol, "adjustment": adjust or "splits"}, separators=(",", ":"))
+def _extract_plan_from_token(token: str) -> str:
+    parts = token.split(".")
+    if len(parts) < 2:
+        return ""
+    try:
+        padded = parts[1].replace("-", "+").replace("_", "/")
+        padded += "=" * ((4 - len(padded) % 4) % 4)
+        payload = json.loads(base64.b64decode(padded).decode("utf-8"))
+        plan = payload.get("plan")
+        return str(plan).strip() if isinstance(plan, str) else ""
+    except Exception:
+        return ""
 
-    ws = _StdlibWsClient(TV_WS_HOST, TV_WS_PATH, origin=TV_ORIGIN, timeout=timeout)
+
+def _resolve_tv_ws_host(auth_token: str) -> str:
+    plan = _extract_plan_from_token(auth_token).lower()
+    return TV_PRO_WS_HOST if plan and plan != "free" else TV_WS_HOST
+
+
+def _fetch_tv_bars_from_host(
+    ws_host: str,
+    *,
+    tv_symbol: str,
+    tv_interval: str,
+    count: int,
+    auth_token: str,
+    sym_spec: str,
+    timeout: float,
+) -> tuple[list[dict[str, Any]], bool]:
+    session_id = _rand_session("cs")
+    ws = _StdlibWsClient(ws_host, TV_WS_PATH, origin=TV_ORIGIN, timeout=timeout)
     deadline = time.monotonic() + timeout
+    collected_by_ts: dict[float, list[float]] = {}
+    intraday = tv_interval not in {"1D", "1W", "1M"}
     try:
         ws.send_text(_tv_json_packet("set_auth_token", [auth_token]))
         ws.send_text(_tv_json_packet("chart_create_session", [session_id, ""]))
         ws.send_text(_tv_json_packet("resolve_symbol", [session_id, "sds_sym_1", f"={sym_spec}"]))
         ws.send_text(_tv_json_packet("create_series", [session_id, "sds_1", "s1", "sds_sym_1", tv_interval, count, ""]))
-
-        collected_by_ts: dict[float, list[float]] = {}
         while time.monotonic() < deadline:
             raw = ws.recv_text(deadline=deadline)
             for frame in _tv_unpack(raw):
@@ -527,6 +544,8 @@ def fetch_tv_bars(
                 if not frame.startswith("{"):
                     continue
                 pkt = json.loads(frame)
+                if pkt.get("m") == "redirect_to_pro":
+                    return [], True
                 if pkt.get("m") == "symbol_error":
                     raise RuntimeError(
                         f"TradingView 标的无效: {tv_symbol}（请填写股票代码如 GOOGL/NVDA 而非公司名称；若为付费交易所标的请检查订阅权限）"
@@ -535,18 +554,55 @@ def fetch_tv_bars(
                     if len(row) >= 5:
                         collected_by_ts[float(row[0])] = row
                 if pkt.get("m") == "series_completed":
-                    return _rows_to_bar_dicts(
-                        list(collected_by_ts.values()),
-                        intraday=tv_interval not in {"1D", "1W", "1M"},
-                    )
+                    return _rows_to_bar_dicts(list(collected_by_ts.values()), intraday=intraday), False
     except (EOFError, TimeoutError):
         pass
     finally:
         ws.close()
+    return _rows_to_bar_dicts(list(collected_by_ts.values()), intraday=intraday), False
 
-    if not collected_by_ts:
+
+def fetch_tv_bars(
+    symbol: str,
+    *,
+    interval: str = "1D",
+    bars: int = 320,
+    adjust: str = "splits",
+    session: str = "regular",
+    timeout: float = 15.0,
+) -> list[dict[str, Any]]:
+    """Fetch historical OHLCV bars from TradingView WebSocket for US stocks & crypto."""
+    tv_symbol = normalize_tv_symbol(symbol)
+    tv_interval = _INTERVAL_MAP.get(str(interval or "1D").strip(), "1D")
+    count = max(10, min(int(bars or 320), TV_MAX_BARS))
+    auth_token = resolve_tv_auth_token()
+    sym_payload: dict[str, Any] = {"symbol": tv_symbol, "adjustment": adjust or "splits"}
+    if session == "extended":
+        sym_payload["session"] = "extended"
+    sym_spec = json.dumps(sym_payload, separators=(",", ":"))
+    host = _resolve_tv_ws_host(auth_token)
+    rows, redirect_pro = _fetch_tv_bars_from_host(
+        host,
+        tv_symbol=tv_symbol,
+        tv_interval=tv_interval,
+        count=count,
+        auth_token=auth_token,
+        sym_spec=sym_spec,
+        timeout=timeout,
+    )
+    if redirect_pro and host != TV_PRO_WS_HOST:
+        rows, _ = _fetch_tv_bars_from_host(
+            TV_PRO_WS_HOST,
+            tv_symbol=tv_symbol,
+            tv_interval=tv_interval,
+            count=count,
+            auth_token=auth_token,
+            sym_spec=sym_spec,
+            timeout=timeout,
+        )
+    if not rows:
         raise RuntimeError(f"TradingView 未返回 {tv_symbol} ({tv_interval}) 的 K 线数据")
-    return _rows_to_bar_dicts(list(collected_by_ts.values()), intraday=tv_interval not in {"1D", "1W", "1M"})
+    return rows
 
 
 def _rows_to_bar_dicts(rows: list[list[float]], *, intraday: bool) -> list[dict[str, Any]]:
@@ -649,20 +705,74 @@ def _scanner_post(url: str, payload: dict[str, Any], *, timeout: float = 12.0) -
     return data.get("data", []) if isinstance(data, dict) else []
 
 
+_GLOBAL_SCANNER_SYMBOLS = frozenset(
+    {
+        "TVC:DXY",
+        "TVC:US10Y",
+        "TVC:US02Y",
+        "TVC:GOLD",
+        "TVC:USOIL",
+        "TVC:UKOIL",
+        "SP:SPX",
+        "CRYPTOCAP:BTC.D",
+        "CRYPTOCAP:ETH.D",
+        "CRYPTOCAP:USDT.D",
+        "CRYPTOCAP:OTHERS.D",
+        "CRYPTOCAP:TOTAL",
+        "CRYPTOCAP:TOTAL2",
+        "CRYPTOCAP:TOTAL3",
+        "BINANCE:BTCUSDT.P",
+    }
+)
+
+
+def _is_global_scanner_symbol(symbol: str) -> bool:
+    return symbol in _GLOBAL_SCANNER_SYMBOLS or symbol.startswith("CRYPTOCAP:") or symbol.endswith(".P")
+
+
+def _ratio_pct(num: Any, den: Any) -> float | None:
+    try:
+        n, d = float(num), float(den)
+    except (TypeError, ValueError):
+        return None
+    if d <= 0:
+        return None
+    return round(n / d * 100.0, 2)
+
+
+def _epoch_sec_to_iso_date(val: Any) -> str | None:
+    try:
+        ts = float(val)
+    except (TypeError, ValueError):
+        return None
+    if ts <= 0:
+        return None
+    if ts > 1e12:
+        ts /= 1000.0
+    return datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%d")
+
+
 def fetch_tv_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
-    """Batch fetch live quotes for US stocks & Crypto via TradingView Scanner API."""
+    """Batch fetch live quotes for US stocks, macro benchmarks & Crypto via TradingView Scanner API."""
     us_map: dict[str, str] = {}
     crypto_map: dict[str, str] = {}
+    global_map: dict[str, str] = {}
     for raw in symbols:
         tv_sym = normalize_tv_symbol(raw)
-        if detect_tv_market(tv_sym) == "crypto":
+        if _is_global_scanner_symbol(tv_sym):
+            global_map[tv_sym] = raw
+        elif detect_tv_market(tv_sym) == "crypto":
             crypto_map[tv_sym] = raw
         else:
             us_map[tv_sym] = raw
 
     cols = ["name", "description", "open", "high", "low", "close", "change", "volume", "Value.Traded"]
     out: dict[str, dict[str, Any]] = {}
-    for scanner_url, bucket in ((TV_SCANNER_AMERICA, us_map), (TV_SCANNER_CRYPTO, crypto_map)):
+    for scanner_url, bucket in (
+        (TV_SCANNER_AMERICA, us_map),
+        (TV_SCANNER_CRYPTO, crypto_map),
+        (TV_SCANNER_GLOBAL, global_map),
+    ):
         if not bucket:
             continue
         rows = _scanner_post(scanner_url, {"symbols": {"tickers": list(bucket.keys())}, "columns": cols})
@@ -686,16 +796,123 @@ def fetch_tv_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
+_CRYPTO_FUNDAMENTAL_COLS = [
+    "close",
+    "change",
+    "volume",
+    "24h_vol|5",
+    "market_cap_calc",
+    "RSI",
+    "ADX",
+    "ATR",
+    "Volatility.D",
+    "Recommend.All",
+    "relative_volume_10d_calc",
+]
+_US_FUNDAMENTAL_COLS = [
+    "description",
+    "sector",
+    "industry",
+    "close",
+    "market_cap_basic",
+    "float_shares_outstanding",
+    "return_on_equity",
+    "earnings_per_share_basic_ttm",
+    "book_value_per_share_fq",
+    "price_earnings_ttm",
+    "total_revenue_yoy_growth_ttm",
+    "net_income_yoy_growth_ttm",
+    "gross_margin_ttm",
+    "net_margin_ttm",
+    "debt_to_equity",
+    "free_cash_flow_margin_ttm",
+    "total_liabilities_fq",
+    "total_assets_fq",
+    "cash_f_operating_activities_ttm",
+    "total_revenue_ttm",
+    "fiscal_period_end_current",
+    "earnings_release_date",
+    "earnings_release_next_date",
+    "earnings_per_share_forecast_next_fq",
+    "relative_volume_intraday|5",
+    "relative_volume_10d_calc",
+    "VWAP",
+    "RSI",
+    "ADX",
+    "ATR",
+    "premarket_close",
+    "premarket_change",
+    "premarket_volume",
+    "postmarket_close",
+    "postmarket_change",
+    "postmarket_volume",
+    "Recommend.All",
+    "recommendation_mark",
+    "price_target_1y",
+    "price_target_median",
+]
+_OVERVIEW_BENCHMARKS = [
+    "AMEX:SPY",
+    "NASDAQ:QQQ",
+    "AMEX:IWM",
+    "TVC:VIX",
+    "BINANCE:BTCUSDT",
+    "BINANCE:ETHUSDT",
+    "CRYPTOCAP:TOTAL",
+]
+_OVERVIEW_MACRO = [
+    "NYSE:TRIN",
+    "TVC:DXY",
+    "TVC:US10Y",
+    "TVC:US02Y",
+    "AMEX:HYG",
+    "AMEX:LQD",
+    "NASDAQ:TLT",
+    "AMEX:GLD",
+    "TVC:USOIL",
+]
+_OVERVIEW_CRYPTO_STRUCTURE = [
+    "BINANCE:BTCUSDT.P",
+    "CRYPTOCAP:TOTAL2",
+    "CRYPTOCAP:TOTAL3",
+    "CRYPTOCAP:BTC.D",
+    "CRYPTOCAP:ETH.D",
+    "CRYPTOCAP:USDT.D",
+]
+_OVERVIEW_LABELS = {
+    "AMEX:SPY": "S&P 500 (SPY)",
+    "NASDAQ:QQQ": "Nasdaq 100 (QQQ)",
+    "AMEX:IWM": "Russell 2000 (IWM)",
+    "TVC:VIX": "CBOE VIX",
+    "BINANCE:BTCUSDT": "Bitcoin (BTC/USDT)",
+    "BINANCE:ETHUSDT": "Ethereum (ETH/USDT)",
+    "CRYPTOCAP:TOTAL": "Crypto Total Market Cap",
+    "NYSE:TRIN": "NYSE ARMS/TRIN",
+    "TVC:DXY": "US Dollar Index (DXY)",
+    "TVC:US10Y": "US 10Y Yield",
+    "TVC:US02Y": "US 2Y Yield",
+    "AMEX:HYG": "High Yield Credit (HYG)",
+    "AMEX:LQD": "Investment Grade Credit (LQD)",
+    "NASDAQ:TLT": "20Y+ Treasury (TLT)",
+    "AMEX:GLD": "Gold (GLD)",
+    "TVC:USOIL": "WTI Crude (USOIL)",
+    "BINANCE:BTCUSDT.P": "BTC Perpetual (Binance)",
+    "CRYPTOCAP:TOTAL2": "Crypto Cap ex BTC (TOTAL2)",
+    "CRYPTOCAP:TOTAL3": "Altcoin Cap ex BTC/ETH (TOTAL3)",
+    "CRYPTOCAP:BTC.D": "BTC Dominance",
+    "CRYPTOCAP:ETH.D": "ETH Dominance",
+    "CRYPTOCAP:USDT.D": "USDT Dominance",
+}
+
+
 def fetch_tv_fundamentals(symbol: str) -> dict[str, Any] | None:
-    """Fetch US stock fundamentals or Crypto metrics from TradingView Scanner."""
+    """Fetch US stock fundamentals/context or Crypto metrics from TradingView Scanner."""
     tv_sym = normalize_tv_symbol(symbol)
-    market = detect_tv_market(tv_sym)
-    if market == "crypto":
-        cols = ["close", "change", "volume", "24h_vol|5", "market_cap_calc", "RSI", "Volatility.D"]
-        rows = _scanner_post(TV_SCANNER_CRYPTO, {"symbols": {"tickers": [tv_sym]}, "columns": cols})
+    if detect_tv_market(tv_sym) == "crypto":
+        rows = _scanner_post(TV_SCANNER_CRYPTO, {"symbols": {"tickers": [tv_sym]}, "columns": _CRYPTO_FUNDAMENTAL_COLS})
         if not rows:
             return None
-        vals = dict(zip(cols, rows[0].get("d") or []))
+        vals = dict(zip(_CRYPTO_FUNDAMENTAL_COLS, rows[0].get("d") or []))
         return {
             "symbol": tv_sym,
             "market": "crypto",
@@ -704,30 +921,19 @@ def fetch_tv_fundamentals(symbol: str) -> dict[str, Any] | None:
             "volume_24h": vals.get("24h_vol|5") or vals.get("volume"),
             "market_cap": vals.get("market_cap_calc"),
             "rsi": vals.get("RSI"),
+            "adx": vals.get("ADX"),
+            "atr": vals.get("ATR"),
             "volatility_d": vals.get("Volatility.D"),
+            "recommend_all": vals.get("Recommend.All"),
+            "relative_volume_10d": vals.get("relative_volume_10d_calc"),
         }
-
-    cols = [
-        "description",
-        "sector",
-        "industry",
-        "close",
-        "market_cap_basic",
-        "float_shares_outstanding",
-        "return_on_equity",
-        "earnings_per_share_basic_ttm",
-        "price_earnings_ttm",
-        "total_revenue_yoy_growth_ttm",
-        "net_income_yoy_growth_ttm",
-        "gross_margin_ttm",
-        "net_margin_ttm",
-        "debt_to_equity",
-        "free_cash_flow_margin_ttm",
-    ]
-    rows = _scanner_post(TV_SCANNER_AMERICA, {"symbols": {"tickers": [tv_sym]}, "columns": cols})
+    rows = _scanner_post(TV_SCANNER_AMERICA, {"symbols": {"tickers": [tv_sym]}, "columns": _US_FUNDAMENTAL_COLS})
     if not rows:
         return None
-    vals = dict(zip(cols, rows[0].get("d") or []))
+    return _format_us_fundamentals(tv_sym, dict(zip(_US_FUNDAMENTAL_COLS, rows[0].get("d") or [])))
+
+
+def _format_us_fundamentals(tv_sym: str, vals: dict[str, Any]) -> dict[str, Any]:
     return {
         "symbol": tv_sym,
         "name": vals.get("description"),
@@ -737,40 +943,68 @@ def fetch_tv_fundamentals(symbol: str) -> dict[str, Any] | None:
         "float_shares": vals.get("float_shares_outstanding"),
         "roe": vals.get("return_on_equity"),
         "eps_basic": vals.get("earnings_per_share_basic_ttm"),
+        "bps": vals.get("book_value_per_share_fq"),
         "pe_ttm": vals.get("price_earnings_ttm"),
         "revenue_yoy": vals.get("total_revenue_yoy_growth_ttm"),
         "net_income_yoy": vals.get("net_income_yoy_growth_ttm"),
         "gross_margin": vals.get("gross_margin_ttm"),
         "net_margin": vals.get("net_margin_ttm"),
         "debt_to_equity": vals.get("debt_to_equity"),
-        "operating_cash_to_revenue": vals.get("free_cash_flow_margin_ttm"),
+        "free_cash_flow_margin_ttm": vals.get("free_cash_flow_margin_ttm"),
+        "debt_to_asset_ratio": _ratio_pct(vals.get("total_liabilities_fq"), vals.get("total_assets_fq")),
+        "operating_cash_to_revenue": _ratio_pct(
+            vals.get("cash_f_operating_activities_ttm"), vals.get("total_revenue_ttm")
+        ),
+        "period_end": _epoch_sec_to_iso_date(vals.get("fiscal_period_end_current")),
+        "announce_date": _epoch_sec_to_iso_date(vals.get("earnings_release_date")),
+        "earnings_release_date": _epoch_sec_to_iso_date(vals.get("earnings_release_date")),
+        "earnings_release_next_date": _epoch_sec_to_iso_date(vals.get("earnings_release_next_date")),
+        "eps_forecast_next_fq": vals.get("earnings_per_share_forecast_next_fq"),
+        "relative_volume_intraday": vals.get("relative_volume_intraday|5"),
+        "relative_volume_10d": vals.get("relative_volume_10d_calc"),
+        "vwap": vals.get("VWAP"),
+        "rsi": vals.get("RSI"),
+        "adx": vals.get("ADX"),
+        "atr": vals.get("ATR"),
+        "premarket_close": vals.get("premarket_close"),
+        "premarket_change": vals.get("premarket_change"),
+        "premarket_volume": vals.get("premarket_volume"),
+        "postmarket_close": vals.get("postmarket_close"),
+        "postmarket_change": vals.get("postmarket_change"),
+        "postmarket_volume": vals.get("postmarket_volume"),
+        "recommend_all": vals.get("Recommend.All"),
+        "recommendation_mark": vals.get("recommendation_mark"),
+        "price_target_1y": vals.get("price_target_1y"),
+        "price_target_median": vals.get("price_target_median"),
     }
+
+
+def _pick_overview_bucket(quotes: dict[str, dict[str, Any]], syms: list[str]) -> dict[str, dict[str, Any]]:
+    return {_OVERVIEW_LABELS[sym]: {**quotes[sym], "symbol": sym} for sym in syms if sym in quotes}
 
 
 def fetch_tv_market_overview() -> dict[str, Any]:
-    """Fetch live US equity & Crypto benchmark snapshot via TradingView Scanner."""
-    benchmarks = [
-        "AMEX:SPY",
-        "NASDAQ:QQQ",
-        "AMEX:IWM",
-        "TVC:VIX",
-        "BINANCE:BTCUSDT",
-        "BINANCE:ETHUSDT",
-        "CRYPTOCAP:TOTAL",
-    ]
-    quotes = fetch_tv_quotes(benchmarks)
-    labels = {
-        "AMEX:SPY": "S&P 500 (SPY)",
-        "NASDAQ:QQQ": "Nasdaq 100 (QQQ)",
-        "AMEX:IWM": "Russell 2000 (IWM)",
-        "TVC:VIX": "CBOE VIX",
-        "BINANCE:BTCUSDT": "Bitcoin (BTC/USDT)",
-        "BINANCE:ETHUSDT": "Ethereum (ETH/USDT)",
-        "CRYPTOCAP:TOTAL": "Crypto Total Market Cap",
-    }
-    indices = {labels[sym]: {**quotes[sym], "symbol": sym} for sym in benchmarks if sym in quotes}
+    """Fetch live US equity, macro liquidity & Crypto structure snapshot via TradingView Scanner."""
+    quotes = fetch_tv_quotes(_OVERVIEW_BENCHMARKS + _OVERVIEW_MACRO + _OVERVIEW_CRYPTO_STRUCTURE)
+    us10y = (quotes.get("TVC:US10Y") or {}).get("close")
+    us02y = (quotes.get("TVC:US02Y") or {}).get("close")
+    hyg = (quotes.get("AMEX:HYG") or {}).get("close")
+    lqd = (quotes.get("AMEX:LQD") or {}).get("close")
+    btc_spot = (quotes.get("BINANCE:BTCUSDT") or {}).get("close")
+    btc_perp = (quotes.get("BINANCE:BTCUSDT.P") or {}).get("close")
     return {
-        "indices": indices,
+        "indices": _pick_overview_bucket(quotes, _OVERVIEW_BENCHMARKS),
+        "macro": _pick_overview_bucket(quotes, _OVERVIEW_MACRO),
+        "crypto_structure": _pick_overview_bucket(quotes, _OVERVIEW_CRYPTO_STRUCTURE),
+        "derived": {
+            "yield_spread_10y_2y_bps": round((us10y - us02y) * 100.0, 1)
+            if us10y is not None and us02y is not None
+            else None,
+            "hyg_lqd_ratio": round(hyg / lqd, 4) if hyg is not None and lqd not in (None, 0) else None,
+            "btc_perp_basis_pct": round((btc_perp - btc_spot) / btc_spot * 100.0, 3)
+            if btc_perp is not None and btc_spot not in (None, 0)
+            else None,
+        },
         "source": "tradingview",
         "trade_date": datetime.now(UTC).strftime("%Y-%m-%d"),
         "markets": ["us", "crypto"],

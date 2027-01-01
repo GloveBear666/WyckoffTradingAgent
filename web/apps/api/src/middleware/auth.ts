@@ -8,7 +8,7 @@ export type AuthContext = {
   accessToken: string
 }
 
-function constantTimeEquals(a: string, b: string): boolean {
+export function constantTimeEquals(a: string, b: string): boolean {
   const enc = new TextEncoder()
   const left = enc.encode(a)
   const right = enc.encode(b)

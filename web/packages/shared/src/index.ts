@@ -72,8 +72,11 @@ export {
   normalizeGeminiToolCalls,
 } from './gemini-sse-normalize'
 export {
+  TV_MAX_BARS,
+  TV_PRO_WS_URL,
   TV_SCANNER_AMERICA,
   TV_SCANNER_CRYPTO,
+  TV_SCANNER_GLOBAL,
   TV_SYMBOL_SEARCH,
   TV_WS_URL,
   assertSupportedTvSymbol,
@@ -88,13 +91,17 @@ export {
   resolveTradingViewAuthToken,
   searchTradingViewSymbols,
   unpackTvMessages,
+  verifyTradingViewAuth,
 } from './tradingview'
 export type {
   TradingViewAuthConfig,
+  TradingViewAuthStatus,
   TradingViewBar,
   TradingViewMarket,
+  TradingViewOverviewDerived,
   TradingViewQuote,
   TradingViewSearchItem,
+  TradingViewSession,
 } from './tradingview'
 export {
   detectMarket,
@@ -248,3 +255,30 @@ export {
   snapToSession,
 } from './news-chart-events'
 export type { NewsChartEvent, NewsEventKind, NewsSentiment, RawNewsItem, StockNewsHeadline } from './news-chart-events'
+export {
+  ACTIVE_SIGNAL_STATUSES,
+  DEFAULT_SIGNAL_TTL_DAYS,
+  MIN_ATTRIBUTION_SAMPLE,
+  SIGNAL_HORIZONS,
+  buildLocalAttributionReport,
+  buildSignalRecord,
+  dateToRecommendNumber,
+  deriveSignalCaptureFromAnalysis,
+  evaluateSignalWithBars,
+  inferSignalDirection,
+  isActiveSignalStatus,
+  normalizeSignalDate,
+  normalizeSignalScore,
+  normalizeSignalType,
+  toRecommendationRow,
+  toSignalPendingRow,
+} from './signal-ledger'
+export type {
+  AttributionMetricStats,
+  CreateSignalInput,
+  LocalAttributionReport,
+  SignalDirection,
+  SignalRecord,
+  SignalSource,
+  SignalStatus,
+} from './signal-ledger'

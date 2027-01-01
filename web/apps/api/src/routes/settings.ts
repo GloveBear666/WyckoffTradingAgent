@@ -12,6 +12,7 @@ import {
   isAllowedModelBaseUrl,
   isSafeProviderBaseUrl,
   resolveOfficialDeepSeekModel,
+  verifyTradingViewAuth,
   type Provider,
 } from '@wyckoff/shared'
 import { authMiddleware, type AuthContext } from '../middleware/auth'
@@ -58,6 +59,7 @@ const SELFHOST_SETTINGS_SCHEMA = z.object({
   custom_providers: z.union([CUSTOM_PROVIDER_SCHEMA, z.string().max(16_384)]).optional(),
   tradingview_session_id: SECRET_STR.optional(),
   tradingview_session_id_sign: SECRET_STR.optional(),
+  tradingview_webhook_secret: SECRET_STR.optional(),
   feishu_webhook: SECRET_STR.optional(),
   wecom_webhook: SECRET_STR.optional(),
   dingtalk_webhook: SECRET_STR.optional(),
@@ -139,29 +141,49 @@ settingsRoutes.post('/test-data-source', async (c) => {
     tradingview_session_id?: string
     tradingview_session_id_sign?: string
   }
-  const sessionId = body.tradingview_session_id?.trim() || c.env.TRADINGVIEW_SESSION_ID?.trim() || undefined
-  const sessionIdSign = body.tradingview_session_id_sign?.trim() || c.env.TRADINGVIEW_SESSION_ID_SIGN?.trim() || undefined
+  const saved = isSelfHostMode(c.env) ? await loadSelfHostSettings(c.env, c.get('auth').userId) : {}
+  const sessionId = body.tradingview_session_id?.trim() || String(saved.tradingview_session_id || c.env.TRADINGVIEW_SESSION_ID || '').trim() || undefined
+  const sessionIdSign = body.tradingview_session_id_sign?.trim() || String(saved.tradingview_session_id_sign || c.env.TRADINGVIEW_SESSION_ID_SIGN || '').trim() || undefined
   const authToken = c.env.TRADINGVIEW_AUTH_TOKEN?.trim() || undefined
 
   try {
+    const authStatus = await verifyTradingViewAuth({ sessionId, sessionIdSign, authToken })
+    if (authStatus.mode !== 'public' && !authStatus.authenticated) {
+      return c.json({
+        ok: false,
+        source: 'tradingview',
+        mode: authStatus.mode,
+        authenticated: false,
+        token_exchange_ok: false,
+        reason: authStatus.reason,
+        error: `TradingView 订阅 Cookie 校验未通过：${authStatus.reason || '未能换取有效登录令牌'}（未生效，当前只能回退为公开行情）`,
+      }, 422)
+    }
     const [quotes, bars] = await Promise.all([
       fetchTradingViewQuotes(['NASDAQ:AAPL', 'BINANCE:BTCUSDT']),
       fetchTradingViewBars({
         symbol: 'NASDAQ:AAPL',
         interval: '1D',
         bars: 15,
-        auth: { sessionId, sessionIdSign, authToken },
+        auth: { authToken: authStatus.token },
         timeoutMs: 10_000,
       }),
     ])
+    const planLabel = authStatus.plan ? `，计划=${authStatus.plan}` : ''
+    const authSummary = authStatus.authenticated
+      ? `订阅 Cookie 鉴权通过${planLabel}`
+      : '当前为公开匿名通道（未填 sessionid）'
     return c.json({
       ok: true,
       source: 'tradingview',
-      authenticated: Boolean(sessionId || authToken),
+      mode: authStatus.mode,
+      authenticated: authStatus.authenticated,
+      token_exchange_ok: authStatus.authenticated,
+      plan: authStatus.plan ?? null,
       symbol: 'NASDAQ:AAPL',
       rows: bars.length,
       quotesCount: Object.keys(quotes).length,
-      message: `TradingView 连通性正常（获取 ${bars.length} 根日 K，美股+加密货币实时报价可用）`,
+      message: `TradingView 连通性正常（${authSummary}，获取 ${bars.length} 根日 K，美股+加密货币报价可用）`,
     })
   } catch (error) {
     return c.json({ ok: false, error: normalizeConnectivityError(error) }, 502)

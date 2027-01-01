@@ -23,6 +23,7 @@ import { marketRoutes } from './routes/market'
 import { portfolioRoutes } from './routes/portfolio'
 import { settingsRoutes } from './routes/settings'
 import { shadowLedgerRoutes } from './routes/shadow-ledger'
+import { signalsRoutes } from './routes/signals'
 import { missingWorkerRuntimeSecrets } from './services/runtime-readiness'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -61,6 +62,7 @@ function buildEnvFromProcess(): Env {
     TRADINGVIEW_SESSION_ID: process.env.TRADINGVIEW_SESSION_ID,
     TRADINGVIEW_SESSION_ID_SIGN: process.env.TRADINGVIEW_SESSION_ID_SIGN,
     TRADINGVIEW_AUTH_TOKEN: process.env.TRADINGVIEW_AUTH_TOKEN,
+    TRADINGVIEW_WEBHOOK_SECRET: process.env.TRADINGVIEW_WEBHOOK_SECRET,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     GEMINI_MODEL: process.env.GEMINI_MODEL,
     GEMINI_BASE_URL: process.env.GEMINI_BASE_URL,
@@ -106,6 +108,7 @@ export function createSelfHostApp() {
   app.route('/api/portfolio', portfolioRoutes)
   app.route('/api/settings', settingsRoutes)
   app.route('/api/shadow-ledger', shadowLedgerRoutes)
+  app.route('/api/signals', signalsRoutes)
 
   app.all('/api/llm-proxy/*', async (c) => {
     if (!ALLOWED_PROXY_METHODS.has(c.req.method)) {

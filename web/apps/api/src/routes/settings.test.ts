@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { verifyTradingViewAuth } from '@wyckoff/shared'
 import { fetchProviderModels } from './settings'
 
 describe('fetchProviderModels', () => {
@@ -60,5 +61,38 @@ describe('fetchProviderModels', () => {
       }),
     )
     expect(list).toEqual(['claude-sonnet-4-5', 'claude-opus-4-1'])
+  })
+})
+
+describe('verifyTradingViewAuth', () => {
+  function fakeJwt(payload: Record<string, unknown>): string {
+    const enc = (obj: Record<string, unknown>) => btoa(JSON.stringify(obj)).replaceAll('+', '-').replaceAll('/', '_').replaceAll(/=+$/g, '')
+    return `${enc({ alg: 'HS256' })}.${enc(payload)}.sig`
+  }
+
+  it('reports public mode when no cookie is provided', async () => {
+    const status = await verifyTradingViewAuth({})
+    expect(status).toEqual({ mode: 'public', authenticated: false, token: 'unauthorized_user_token' })
+  })
+
+  it('rejects cookies that exchange to unauthorized_user_token', async () => {
+    const fetcher = vi.fn(async () => new Response('{"auth_token":"unauthorized_user_token"}', { status: 200 }))
+    const status = await verifyTradingViewAuth({ sessionId: 'bad-sid', sessionIdSign: 'v3:bad' }, fetcher as never)
+    expect(status.authenticated).toBe(false)
+    expect(status.mode).toBe('session_cookie')
+    expect(status.reason).toContain('匿名令牌')
+  })
+
+  it('accepts cookies that exchange to a real subscriber token and extracts plan hint', async () => {
+    const token = fakeJwt({ user_id: 1, plan: 'pro' })
+    const fetcher = vi.fn(async () => new Response(`{"auth_token":"${token}"}`, { status: 200 }))
+    const status = await verifyTradingViewAuth({ sessionId: 'good-sid', sessionIdSign: 'v3:good' }, fetcher as never)
+    expect(status.authenticated).toBe(true)
+    expect(status.mode).toBe('session_cookie')
+    expect(status.plan).toBe('pro')
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://www.tradingview.com/chart/',
+      expect.objectContaining({ headers: expect.objectContaining({ Cookie: 'sessionid=good-sid; sessionid_sign=v3:good' }) }),
+    )
   })
 })

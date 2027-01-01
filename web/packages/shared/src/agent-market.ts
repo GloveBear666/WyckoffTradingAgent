@@ -14,8 +14,30 @@ export interface FundamentalMetric {
   gross_margin?: number
   net_margin?: number
   debt_to_asset_ratio?: number
+  debt_to_equity?: number
+  free_cash_flow_margin_ttm?: number
   operating_cash_to_revenue?: number
   inventory_turnover?: number
+  earnings_release_date?: string
+  earnings_release_next_date?: string
+  eps_forecast_next_fq?: number
+  relative_volume_intraday?: number
+  relative_volume_10d?: number
+  vwap?: number
+  rsi?: number
+  adx?: number
+  atr?: number
+  volatility_d?: number
+  premarket_close?: number
+  premarket_change?: number
+  premarket_volume?: number
+  postmarket_close?: number
+  postmarket_change?: number
+  postmarket_volume?: number
+  recommend_all?: number
+  recommendation_mark?: number
+  price_target_1y?: number
+  price_target_median?: number
 }
 
 export type ValueSnapshotReason = 'unsupported-market' | 'missing-source' | 'not-found'
@@ -136,8 +158,30 @@ function normalizeFinancialRecord(record: Record<string, unknown>, fallbackSymbo
     gross_margin: finiteNumber(pickMetricValue(record, ['gross_margin', 'grossprofit_margin'])),
     net_margin: finiteNumber(pickMetricValue(record, ['net_margin', 'netprofit_margin'])),
     debt_to_asset_ratio: finiteNumber(pickMetricValue(record, ['debt_to_asset_ratio', 'debt_to_assets', 'debt_ratio'])),
+    debt_to_equity: finiteNumber(pickMetricValue(record, ['debt_to_equity'])),
+    free_cash_flow_margin_ttm: finiteNumber(pickMetricValue(record, ['free_cash_flow_margin_ttm'])),
     operating_cash_to_revenue: finiteNumber(pickMetricValue(record, ['operating_cash_to_revenue', 'ocf_to_or'])),
     inventory_turnover: finiteNumber(pickMetricValue(record, ['inventory_turnover', 'inv_turn'])),
+    earnings_release_date: normalizeReportDate(pickMetricValue(record, ['earnings_release_date'])),
+    earnings_release_next_date: normalizeReportDate(pickMetricValue(record, ['earnings_release_next_date'])),
+    eps_forecast_next_fq: finiteNumber(pickMetricValue(record, ['eps_forecast_next_fq'])),
+    relative_volume_intraday: finiteNumber(pickMetricValue(record, ['relative_volume_intraday'])),
+    relative_volume_10d: finiteNumber(pickMetricValue(record, ['relative_volume_10d'])),
+    vwap: finiteNumber(pickMetricValue(record, ['vwap'])),
+    rsi: finiteNumber(pickMetricValue(record, ['rsi'])),
+    adx: finiteNumber(pickMetricValue(record, ['adx'])),
+    atr: finiteNumber(pickMetricValue(record, ['atr'])),
+    volatility_d: finiteNumber(pickMetricValue(record, ['volatility_d'])),
+    premarket_close: finiteNumber(pickMetricValue(record, ['premarket_close'])),
+    premarket_change: finiteNumber(pickMetricValue(record, ['premarket_change'])),
+    premarket_volume: finiteNumber(pickMetricValue(record, ['premarket_volume'])),
+    postmarket_close: finiteNumber(pickMetricValue(record, ['postmarket_close'])),
+    postmarket_change: finiteNumber(pickMetricValue(record, ['postmarket_change'])),
+    postmarket_volume: finiteNumber(pickMetricValue(record, ['postmarket_volume'])),
+    recommend_all: finiteNumber(pickMetricValue(record, ['recommend_all'])),
+    recommendation_mark: finiteNumber(pickMetricValue(record, ['recommendation_mark'])),
+    price_target_1y: finiteNumber(pickMetricValue(record, ['price_target_1y'])),
+    price_target_median: finiteNumber(pickMetricValue(record, ['price_target_median'])),
   }
   return hasNumericMetric(metrics) ? metrics : null
 }

@@ -2,7 +2,9 @@ import { useCallback, useState, useMemo, useRef, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CheckCircle2, ShieldCheck } from 'lucide-react'
 import { createChart, HistogramSeries, type Time } from 'lightweight-charts'
-import { supabase } from '@/lib/supabase'
+import { isSelfHostWeb, supabase } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api-url'
+import { SelfHostSignalToolbar, type SelfHostMarketFilter } from '@/components/selfhost-signal-toolbar'
 import { watchChartResize } from '@/lib/chart-resize'
 import { usePlanetMembership, planetMembershipGateView } from '@/lib/planet-membership-gate'
 import { SortableHeader, type SortOrder } from '@/components/sortable-header'
@@ -225,8 +227,29 @@ function mapSignalPendingRow(row: SignalPendingRow): Recommendation | null {
   }
 }
 
+async function fetchSelfHostTracking(marketFilter: SelfHostMarketFilter): Promise<{
+  rows: Recommendation[]
+  counts: Record<string, number>
+  webhookConfigured: boolean
+}> {
+  const resp = await apiFetch(`/api/signals?market=${encodeURIComponent(marketFilter)}&limit=500`)
+  const payload = await resp.json() as {
+    tracking_rows?: Recommendation[]
+    counts?: Record<string, number>
+    webhook_configured?: boolean
+    error?: string
+  }
+  if (!resp.ok) throw new Error(payload.error || '加载本地信号账本失败')
+  return {
+    rows: payload.tracking_rows || [],
+    counts: payload.counts || {},
+    webhookConfigured: Boolean(payload.webhook_configured),
+  }
+}
+
 export function TrackingPage() {
   const [market, setMarket] = useState<MarketTab>('cn')
+  const [selfHostFilter, setSelfHostFilter] = useState<SelfHostMarketFilter>('all')
   const [search, setSearch] = useState('')
   const [onlyAI, setOnlyAI] = useState(false)
   const [sortBy, setSortBy] = useState<SortBy>('date')
@@ -239,12 +262,22 @@ export function TrackingPage() {
 
   const isPlanetMember = membership.data?.isActive === true
 
-  const { data = [], isLoading: loading, error: fetchError } = useQuery({
+  const remoteQuery = useQuery({
     queryKey: ['tracking', market],
     queryFn: () => fetchTracking(market),
-    enabled: isPlanetMember,
+    enabled: isPlanetMember && !isSelfHostWeb,
     retry: 1,
   })
+  const selfHostQuery = useQuery({
+    queryKey: ['selfhost-tracking', selfHostFilter],
+    queryFn: () => fetchSelfHostTracking(selfHostFilter),
+    enabled: isSelfHostWeb,
+    retry: 1,
+  })
+  const data = isSelfHostWeb ? (selfHostQuery.data?.rows ?? []) : (remoteQuery.data ?? [])
+  const loading = isSelfHostWeb ? selfHostQuery.isLoading : remoteQuery.isLoading
+  const fetchError = isSelfHostWeb ? selfHostQuery.error : remoteQuery.error
+  const effectiveMarket: MarketTab = isSelfHostWeb ? 'us' : market
 
   const latestDates = useMemo(() => latestTrackingDates(data, RETENTION_DATES), [data])
   const activeDates = useMemo(() => latestDates.slice(0, selectedWindow), [latestDates, selectedWindow])
@@ -282,7 +315,17 @@ export function TrackingPage() {
   return (
     <div className="h-full overflow-auto p-6">
       <TrackingHeader latestDate={latestDate} oldestDate={oldestDate} />
-      <MarketTabs market={market} onMarketChange={setMarket} />
+      {isSelfHostWeb ? (
+        <SelfHostSignalToolbar
+          marketFilter={selfHostFilter}
+          onMarketFilterChange={setSelfHostFilter}
+          webhookConfigured={Boolean(selfHostQuery.data?.webhookConfigured)}
+          counts={selfHostQuery.data?.counts ?? {}}
+          onMutated={() => selfHostQuery.refetch()}
+        />
+      ) : (
+        <MarketTabs market={market} onMarketChange={setMarket} />
+      )}
       {fetchError ? (
         <div className="rounded-lg border border-destructive/50 bg-destructive/5 p-4 text-sm text-destructive">
           {fetchError.message}
@@ -295,7 +338,7 @@ export function TrackingPage() {
           activeOldestDate={activeOldestDate}
           filtered={filtered}
           latestDate={latestDate}
-          market={market}
+          market={effectiveMarket}
           onlyAI={onlyAI}
           search={search}
           selectedWindow={selectedWindow}

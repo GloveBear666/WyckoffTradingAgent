@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import {
@@ -12,7 +12,8 @@ import {
   attributionPromotionStatusLabel,
   policyExecutionModeLabel,
 } from '@wyckoff/shared'
-import { supabase } from '@/lib/supabase'
+import { isSelfHostWeb, supabase } from '@/lib/supabase'
+import { apiFetch } from '@/lib/api-url'
 import { usePlanetMembership, planetMembershipGateView } from '@/lib/planet-membership-gate'
 import { WyckoffLoading } from '@/components/loading'
 import { financialValueClass } from '@/lib/financial-colors'
@@ -161,6 +162,12 @@ interface PolicyOperationsPayload {
 }
 
 async function fetchLatestReport(): Promise<AttributionReport | null> {
+  if (isSelfHostWeb) {
+    const resp = await apiFetch('/api/signals/attribution')
+    const payload = await resp.json() as { latest?: AttributionReport | null; error?: string }
+    if (!resp.ok) throw new Error(payload.error || '加载本地归因报告失败')
+    return payload.latest ?? null
+  }
   // 逐列列出而不是 select('*')：整行里 signal_context_stats_json 一列就有两百多 KB，
   // 页面从来不读它，拉回来只是让首屏多等。列表跟着 AttributionReport 接口走。
   const { data, error } = await supabase
@@ -181,10 +188,28 @@ export function AttributionPage() {
   const userId = user?.id
   const membership = usePlanetMembership(userId)
   const report = useQuery({
-    queryKey: ['strategy-attribution-report'],
+    queryKey: ['strategy-attribution-report', isSelfHostWeb ? 'selfhost' : 'remote'],
     queryFn: fetchLatestReport,
-    enabled: membership.data?.isActive === true,
+    enabled: isSelfHostWeb || membership.data?.isActive === true,
   })
+  const [repricing, setRepricing] = useState(false)
+  const [repriceError, setRepriceError] = useState<string | null>(null)
+  const handleSelfHostReprice = async () => {
+    setRepricing(true)
+    setRepriceError(null)
+    try {
+      const resp = await apiFetch('/api/signals/reprice', { method: 'POST' })
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({})) as { error?: string }
+        throw new Error(body.error || '刷新收益并重算失败')
+      }
+      await report.refetch()
+    } catch (err) {
+      setRepriceError(err instanceof Error ? err.message : '刷新收益并重算失败')
+    } finally {
+      setRepricing(false)
+    }
+  }
 
   const gateView = planetMembershipGateView(membership, <WyckoffLoading />, <LockedView />)
   if (gateView) return gateView
@@ -197,19 +222,22 @@ export function AttributionPage() {
           <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">Strategy Attribution</p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">策略归因报告</h1>
           <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-            固定周期结果、形态表现、分数分桶和 shadow 差异的聚合视图。信号级调权会作为漏斗动态策略输入；
-            是否把动态策略从 shadow 晋级到 on 仍需人工确认。
+            {isSelfHostWeb
+              ? '基于本地自托管信号账本与 TradingView 日K回填的固定周期表现、噪音信号标记和样本覆盖度（未扣除手续费/滑点）。'
+              : '固定周期结果、形态表现、分数分桶和 shadow 差异的聚合视图。信号级调权会作为漏斗动态策略输入； 是否把动态策略从 shadow 晋级到 on 仍需人工确认。'}
           </p>
         </div>
         <button
           type="button"
-          onClick={() => void report.refetch()}
-          className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+          disabled={repricing}
+          onClick={() => void (isSelfHostWeb ? handleSelfHostReprice() : report.refetch())}
+          className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
         >
-          <RefreshCw size={15} />
-          刷新
+          <RefreshCw size={15} className={repricing ? 'animate-spin' : ''} />
+          {isSelfHostWeb ? (repricing ? '计算中…' : '刷新收益并重算') : '刷新'}
         </button>
       </div>
+      {repriceError && <div className="mb-4"><ErrorBox message={repriceError} /></div>}
       {report.error ? <ErrorBox message={report.error.message} /> : report.data ? <ReportView report={report.data} /> : <EmptyView />}
     </div>
   )
@@ -275,7 +303,7 @@ function Summary({ report }: { report: AttributionReport }) {
       <MetricCard label="样本窗口" value={`${report.window_start} ~ ${report.window_end}`} />
       <MetricCard label="周期" value={report.horizons.join('/')} />
       <MetricCard label="生成时间" value={formatDateTime(report.created_at)} />
-      <MetricCard label="数据来源" value="远端 strategy_attribution_reports" />
+      <MetricCard label="数据来源" value={report.market === 'us_crypto' ? '本地 self-host (TradingView)' : '远端 strategy_attribution_reports'} />
     </section>
   )
 }
@@ -823,6 +851,13 @@ function LockedView() {
 }
 
 function EmptyView() {
+  if (isSelfHostWeb) {
+    return (
+      <div className="space-y-2 rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
+        <p>暂无本地策略归因报告。可通过 TradingView Webhook、读盘室 analyze_stock 或 /tracking 页录入信号，再点击「刷新收益并重算」。</p>
+      </div>
+    )
+  }
   return (
     <div className="space-y-2 rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
       <p>暂无远端策略归因报告。该页面只读取 Supabase `strategy_attribution_reports` 表。</p>

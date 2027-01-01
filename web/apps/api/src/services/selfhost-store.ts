@@ -3,6 +3,15 @@
  * Stores settings and portfolio atomically in JSON under SELFHOST_DATA_DIR (or in memory on Workers).
  */
 
+import {
+  buildSignalRecord,
+  isActiveSignalStatus,
+  toRecommendationRow,
+  toSignalPendingRow,
+  type CreateSignalInput,
+  type LocalAttributionReport,
+  type SignalRecord,
+} from '@wyckoff/shared'
 import type { Env } from '../app'
 
 export interface SelfHostPosition {
@@ -24,7 +33,11 @@ export interface SelfHostPortfolio {
 export interface SelfHostData {
   settings: Record<string, Record<string, unknown>>
   portfolios: Record<string, SelfHostPortfolio>
+  signals: SignalRecord[]
+  attribution_reports: LocalAttributionReport[]
 }
+
+const MAX_ATTRIBUTION_REPORTS = 90
 
 const EMPTY_PORTFOLIO: SelfHostPortfolio = {
   free_cash: 0,
@@ -33,12 +46,16 @@ const EMPTY_PORTFOLIO: SelfHostPortfolio = {
   positions: [],
 }
 
-let memoryStore: SelfHostData = { settings: {}, portfolios: {} }
+function emptyStore(): SelfHostData {
+  return { settings: {}, portfolios: {}, signals: [], attribution_reports: [] }
+}
+
+let memoryStore: SelfHostData = emptyStore()
 let loadedPath: string | null = null
 let writeQueue: Promise<void> = Promise.resolve()
 
 export function resetSelfHostStoreForTest(): void {
-  memoryStore = { settings: {}, portfolios: {} }
+  memoryStore = emptyStore()
   loadedPath = null
   writeQueue = Promise.resolve()
 }
@@ -73,7 +90,7 @@ async function readStore(env?: Env): Promise<SelfHostData> {
     raw = await fs.readFile(file, 'utf-8')
   } catch (err) {
     if ((err as { code?: string })?.code === 'ENOENT') {
-      memoryStore = { settings: {}, portfolios: {} }
+      memoryStore = emptyStore()
       loadedPath = file
       return memoryStore
     }
@@ -87,6 +104,8 @@ async function readStore(env?: Env): Promise<SelfHostData> {
     memoryStore = {
       settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {},
       portfolios: parsed.portfolios && typeof parsed.portfolios === 'object' ? parsed.portfolios : {},
+      signals: Array.isArray(parsed.signals) ? parsed.signals : [],
+      attribution_reports: Array.isArray(parsed.attribution_reports) ? parsed.attribution_reports : [],
     }
     loadedPath = file
     return memoryStore
@@ -147,6 +166,7 @@ export async function loadSelfHostSettings(env: Env | undefined, userId = 'selfh
     muse_base_url: nonEmptyString(saved.muse_base_url) || env?.MUSE_BASE_URL || '',
     tradingview_session_id: nonEmptyString(saved.tradingview_session_id) || env?.TRADINGVIEW_SESSION_ID || '',
     tradingview_session_id_sign: nonEmptyString(saved.tradingview_session_id_sign) || env?.TRADINGVIEW_SESSION_ID_SIGN || '',
+    tradingview_webhook_secret: nonEmptyString(saved.tradingview_webhook_secret) || env?.TRADINGVIEW_WEBHOOK_SECRET || '',
   }
 }
 
@@ -182,6 +202,128 @@ export async function saveSelfHostPortfolio(
   return structuredClone(normalized)
 }
 
+export async function loadSelfHostSignals(env: Env | undefined): Promise<SignalRecord[]> {
+  const store = await readStore(env)
+  return structuredClone(store.signals)
+}
+
+export async function upsertSelfHostSignal(
+  env: Env | undefined,
+  input: CreateSignalInput,
+  nowIso = new Date().toISOString(),
+): Promise<{ record: SignalRecord; created: boolean; dedupe_reason?: string }> {
+  const candidate = buildSignalRecord(input, nowIso)
+  let outcome: { record: SignalRecord; created: boolean; dedupe_reason?: string } = {
+    record: candidate,
+    created: true,
+  }
+  await writeStore(env, (store) => {
+    const existingActive = store.signals.find(
+      (row) => row.code === candidate.code && row.signal_type === candidate.signal_type && isActiveSignalStatus(row.status),
+    )
+    const existingSameDay = store.signals.find(
+      (row) => row.code === candidate.code && row.signal_type === candidate.signal_type && row.signal_date === candidate.signal_date,
+    )
+    if (existingSameDay) {
+      existingSameDay.updated_at = nowIso
+      if (candidate.initial_price && !existingSameDay.initial_price) {
+        existingSameDay.initial_price = candidate.initial_price
+        existingSameDay.current_price = existingSameDay.current_price ?? candidate.initial_price
+      }
+      if (candidate.signal_score != null && existingSameDay.signal_score == null) {
+        existingSameDay.signal_score = candidate.signal_score
+      }
+      outcome = { record: structuredClone(existingSameDay), created: false, dedupe_reason: 'same_day_duplicate' }
+      return
+    }
+    if (existingActive) {
+      outcome = { record: structuredClone(existingActive), created: false, dedupe_reason: 'active_signal_exists' }
+      return
+    }
+    store.signals.unshift(candidate)
+    outcome = { record: structuredClone(candidate), created: true }
+  })
+  return outcome
+}
+
+export async function updateSelfHostSignals(
+  env: Env | undefined,
+  updater: (signals: SignalRecord[]) => SignalRecord[],
+): Promise<SignalRecord[]> {
+  let updated: SignalRecord[] = []
+  await writeStore(env, (store) => {
+    store.signals = updater(structuredClone(store.signals))
+    updated = structuredClone(store.signals)
+  })
+  return updated
+}
+
+export async function deleteSelfHostSignal(env: Env | undefined, id: string): Promise<boolean> {
+  let deleted = false
+  await writeStore(env, (store) => {
+    const before = store.signals.length
+    store.signals = store.signals.filter((row) => row.id !== id)
+    deleted = store.signals.length < before
+  })
+  return deleted
+}
+
+export async function loadSelfHostAttributionReports(env: Env | undefined): Promise<LocalAttributionReport[]> {
+  const store = await readStore(env)
+  return structuredClone([...store.attribution_reports].sort((a, b) => b.report_date.localeCompare(a.report_date)))
+}
+
+export async function saveSelfHostAttributionReport(
+  env: Env | undefined,
+  report: LocalAttributionReport,
+): Promise<LocalAttributionReport> {
+  await writeStore(env, (store) => {
+    const rest = store.attribution_reports.filter((row) => row.report_date !== report.report_date)
+    store.attribution_reports = [structuredClone(report), ...rest]
+      .sort((a, b) => b.report_date.localeCompare(a.report_date))
+      .slice(0, MAX_ATTRIBUTION_REPORTS)
+  })
+  return structuredClone(report)
+}
+
+function compareField(a: unknown, b: unknown): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b
+  return String(a ?? '').localeCompare(String(b ?? ''))
+}
+
+function matchesRowFilters(
+  row: Record<string, unknown>,
+  filters: Record<string, unknown>,
+  ins: Array<[string, Set<unknown>]>,
+  gts: Array<[string, number]>,
+): boolean {
+  for (const [col, val] of Object.entries(filters)) {
+    if (row[col] !== val) return false
+  }
+  if (!ins.every(([col, allowed]) => allowed.has(row[col]))) return false
+  return gts.every(([col, min]) => Number(row[col] ?? 0) > min)
+}
+
+async function loadAdapterTableRows(env: Env | undefined, table: string, filters: Record<string, unknown>, defaultUserId: string): Promise<Array<Record<string, unknown>>> {
+  if (table === 'portfolio_positions') {
+    const p = await loadSelfHostPortfolio(env, userIdFromFilter(filters, defaultUserId))
+    return p.positions as unknown as Array<Record<string, unknown>>
+  }
+  if (table === 'recommendation_tracking' || table === 'recommendation_tracking_us') {
+    const signals = await loadSelfHostSignals(env)
+    return signals.map(toRecommendationRow)
+  }
+  if (table === 'signal_pending') {
+    const signals = await loadSelfHostSignals(env)
+    return signals.map(toSignalPendingRow)
+  }
+  if (table === 'strategy_attribution_reports') {
+    const reports = await loadSelfHostAttributionReports(env)
+    return reports as unknown as Array<Record<string, unknown>>
+  }
+  return []
+}
+
 function userIdFromFilter(filters: Record<string, unknown>, fallback: string): string {
   const direct = filters.user_id
   if (typeof direct === 'string' && direct) return direct
@@ -205,6 +347,28 @@ function createSelectQuery(env: Env | undefined, table: string, defaultUserId: s
   const filters: Record<string, unknown> = {}
   const gts: Array<[string, number]> = []
   const ins: Array<[string, Set<unknown>]> = []
+  const orders: Array<{ col: string; ascending: boolean }> = []
+  let maxRows: number | null = null
+  let sliceRange: [number, number] | null = null
+  const execRows = async () => {
+    const raw = await loadAdapterTableRows(env, table, filters, defaultUserId)
+    const rowFilters = table === 'portfolio_positions'
+      ? (filters.code !== undefined ? { code: filters.code } : {})
+      : filters
+    let rows = raw.filter((row) => matchesRowFilters(row, rowFilters, ins, gts))
+    if (orders.length > 0) {
+      rows = [...rows].sort((a, b) => {
+        for (const ord of orders) {
+          const cmp = compareField(a[ord.col], b[ord.col])
+          if (cmp !== 0) return ord.ascending ? cmp : -cmp
+        }
+        return 0
+      })
+    }
+    if (sliceRange) rows = rows.slice(sliceRange[0], sliceRange[1] + 1)
+    else if (maxRows != null) rows = rows.slice(0, maxRows)
+    return rows
+  }
   const query = {
     eq(col: string, val: unknown) {
       filters[col] = val
@@ -218,8 +382,18 @@ function createSelectQuery(env: Env | undefined, table: string, defaultUserId: s
       gts.push([col, Number(val)])
       return query
     },
-    order(_col?: string, _opts?: { ascending?: boolean }) { return query },
-    limit(_count?: number) { return query },
+    order(col?: string, opts?: { ascending?: boolean }) {
+      if (col) orders.push({ col, ascending: opts?.ascending !== false })
+      return query
+    },
+    limit(count?: number) {
+      if (typeof count === 'number' && Number.isFinite(count)) maxRows = Math.max(0, Math.trunc(count))
+      return query
+    },
+    range(from: number, to: number) {
+      sliceRange = [Math.max(0, Math.trunc(from)), Math.max(0, Math.trunc(to))]
+      return query
+    },
     async single() {
       const uid = userIdFromFilter(filters, defaultUserId)
       if (table === 'user_settings') {
@@ -229,7 +403,8 @@ function createSelectQuery(env: Env | undefined, table: string, defaultUserId: s
         const p = await loadSelfHostPortfolio(env, uid)
         return { data: { portfolio_id: `USER_LIVE:${uid}`, free_cash: p.free_cash, total_equity: p.total_equity, updated_at: p.valuation_updated_at }, error: null }
       }
-      return { data: null, error: null }
+      const rows = await execRows()
+      return { data: rows[0] ?? null, error: null }
     },
     async maybeSingle() {
       return query.single()
@@ -238,19 +413,7 @@ function createSelectQuery(env: Env | undefined, table: string, defaultUserId: s
       resolve?: ((value: { data: unknown; error: null }) => TResult1 | PromiseLike<TResult1>) | null,
       reject?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
     ) {
-      return (async () => {
-        if (table === 'portfolio_positions') {
-          const p = await loadSelfHostPortfolio(env, userIdFromFilter(filters, defaultUserId))
-          const rows = p.positions.filter((pos) => {
-            const record = pos as unknown as Record<string, unknown>
-            if (typeof filters.code === 'string' && pos.code !== filters.code) return false
-            if (!ins.every(([col, allowed]) => allowed.has(record[col]))) return false
-            return gts.every(([col, min]) => Number(record[col] ?? 0) > min)
-          })
-          return { data: rows, error: null }
-        }
-        return { data: [], error: null }
-      })().then(resolve, reject)
+      return execRows().then((data) => ({ data, error: null })).then(resolve, reject)
     },
   }
   return query
@@ -330,6 +493,31 @@ export function createSelfHostDbAdapter(env: Env | undefined, userId = 'selfhost
       return {
         select: (_columns?: string) => createSelectQuery(env, table, userId),
         async insert(payload: Record<string, unknown>) {
+          if (table === 'signal_pending' || table === 'recommendation_tracking' || table === 'recommendation_tracking_us') {
+            try {
+              const saved = await upsertSelfHostSignal(env, {
+                code: String(payload.code || ''),
+                name: payload.name == null ? null : String(payload.name),
+                signal_type: payload.signal_type == null ? null : String(payload.signal_type),
+                direction: payload.direction === 'bullish' || payload.direction === 'bearish' ? payload.direction : null,
+                signal_date: payload.signal_date == null ? null : String(payload.signal_date),
+                source: payload.source === 'webhook' || payload.source === 'analyze_stock' ? payload.source : 'manual',
+                signal_score: typeof payload.signal_score === 'number' ? payload.signal_score : null,
+                initial_price: typeof payload.snap_close === 'number'
+                  ? payload.snap_close
+                  : (typeof payload.initial_price === 'number' ? payload.initial_price : null),
+                is_ai_recommended: Boolean(payload.is_ai_recommended),
+                phase: payload.phase == null ? null : String(payload.phase),
+                action: payload.action == null ? null : String(payload.action),
+                support: payload.support == null ? null : String(payload.support),
+                resistance: payload.resistance == null ? null : String(payload.resistance),
+                reason: payload.reason == null ? null : String(payload.reason),
+              })
+              return { data: saved.record, error: null }
+            } catch (err) {
+              return { data: null, error: { message: err instanceof Error ? err.message : String(err) } }
+            }
+          }
           if (table !== 'portfolio_positions') return { data: payload, error: null }
           const uid = userIdFromFilter(payload, userId)
           const code = String(payload.code || '')

@@ -5,6 +5,9 @@
  */
 
 export type TradingViewMarket = 'us' | 'crypto'
+export type TradingViewSession = 'regular' | 'extended'
+
+export const TV_MAX_BARS = 10_000
 
 export interface TradingViewBar {
   timestamp: number
@@ -48,10 +51,20 @@ export interface TradingViewAuthConfig {
   authToken?: string
 }
 
+export interface TradingViewAuthStatus {
+  mode: 'public' | 'auth_token' | 'session_cookie'
+  authenticated: boolean
+  token: string
+  plan?: string
+  reason?: string
+}
+
 export const TV_SCANNER_AMERICA = 'https://scanner.tradingview.com/america/scan'
 export const TV_SCANNER_CRYPTO = 'https://scanner.tradingview.com/crypto/scan'
+export const TV_SCANNER_GLOBAL = 'https://scanner.tradingview.com/global/scan'
 export const TV_SYMBOL_SEARCH = 'https://symbol-search.tradingview.com/symbol_search/v3/'
 export const TV_WS_URL = 'wss://data.tradingview.com/socket.io/websocket?from=chart%2F&type=chart'
+export const TV_PRO_WS_URL = 'wss://prodata.tradingview.com/socket.io/websocket?from=chart%2F&type=chart'
 const TV_ORIGIN = 'https://www.tradingview.com'
 const TV_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36'
 
@@ -136,6 +149,64 @@ export function normalizeTradingViewSymbol(raw: string): string {
   return `${exchange}:${ticker}`
 }
 
+function extractPlanFromToken(token: string): string | undefined {
+  const parts = token.split('.')
+  if (parts.length < 2) return undefined
+  try {
+    const b64 = parts[1]!.replaceAll('-', '+').replaceAll('_', '/')
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4)
+    if (typeof atob !== 'function') return undefined
+    const raw = atob(padded)
+    const payload = JSON.parse(raw) as Record<string, unknown>
+    const plan = typeof payload.plan === 'string' ? payload.plan.trim() : ''
+    return plan || undefined
+  } catch {
+    return undefined
+  }
+}
+
+export async function verifyTradingViewAuth(
+  auth: TradingViewAuthConfig = {},
+  fetcher: typeof globalThis.fetch = globalThis.fetch,
+): Promise<TradingViewAuthStatus> {
+  const direct = auth.authToken?.trim() || ''
+  if (direct) {
+    if (direct === 'unauthorized_user_token') {
+      return { mode: 'auth_token', authenticated: false, token: direct, reason: 'TRADINGVIEW_AUTH_TOKEN 为公开匿名令牌' }
+    }
+    return { mode: 'auth_token', authenticated: true, token: direct, plan: extractPlanFromToken(direct) }
+  }
+  const sid = auth.sessionId?.trim() || ''
+  const sign = auth.sessionIdSign?.trim() || ''
+  if (!sid) {
+    return { mode: 'public', authenticated: false, token: 'unauthorized_user_token' }
+  }
+  try {
+    const cookie = sign ? `sessionid=${sid}; sessionid_sign=${sign}` : `sessionid=${sid}`
+    const resp = await fetcher(`${TV_ORIGIN}/chart/`, {
+      headers: { 'User-Agent': TV_UA, Cookie: cookie },
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!resp.ok) {
+      return { mode: 'session_cookie', authenticated: false, token: 'unauthorized_user_token', reason: `TradingView 页面返回 HTTP ${resp.status}` }
+    }
+    const html = await resp.text()
+    const match = html.match(/"auth_token"\s*:\s*"([^"]+)"/)
+    const token = match?.[1]?.trim() || ''
+    if (!token) {
+      return { mode: 'session_cookie', authenticated: false, token: 'unauthorized_user_token', reason: '响应中未找到 auth_token（可能被风控拦截或 Cookie 格式有误）' }
+    }
+    if (token === 'unauthorized_user_token') {
+      return { mode: 'session_cookie', authenticated: false, token, reason: 'TradingView 返回匿名令牌，sessionid 已失效或 sessionid_sign 不匹配' }
+    }
+    cachedAuth = { key: `${sid}:${sign}`, token, expiresAt: Date.now() + 30 * 60_000 }
+    return { mode: 'session_cookie', authenticated: true, token, plan: extractPlanFromToken(token) }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { mode: 'session_cookie', authenticated: false, token: 'unauthorized_user_token', reason: `换取 auth_token 失败: ${msg}` }
+  }
+}
+
 export async function resolveTradingViewAuthToken(
   auth: TradingViewAuthConfig = {},
   fetcher: typeof globalThis.fetch = globalThis.fetch,
@@ -149,22 +220,8 @@ export async function resolveTradingViewAuthToken(
   if (cachedAuth && cachedAuth.key === cacheKey && Date.now() < cachedAuth.expiresAt) {
     return cachedAuth.token
   }
-  try {
-    const cookie = sign ? `sessionid=${sid}; sessionid_sign=${sign}` : `sessionid=${sid}`
-    const resp = await fetcher(`${TV_ORIGIN}/chart/`, {
-      headers: { 'User-Agent': TV_UA, Cookie: cookie },
-      signal: AbortSignal.timeout(15_000),
-    })
-    const html = await resp.text()
-    const match = html.match(/"auth_token"\s*:\s*"([^"]+)"/)
-    if (match?.[1]) {
-      cachedAuth = { key: cacheKey, token: match[1], expiresAt: Date.now() + 30 * 60_000 }
-      return match[1]
-    }
-  } catch {
-    // Fall back to public token when cookie exchange fails.
-  }
-  return 'unauthorized_user_token'
+  const status = await verifyTradingViewAuth(auth, fetcher)
+  return status.token
 }
 
 export function packTvMessage(payload: string): string {
@@ -223,23 +280,53 @@ function formatTvBars(rows: number[][], intraday: boolean): TradingViewBar[] {
   return out
 }
 
+function resolveTvWsUrl(authToken: string): string {
+  const plan = extractPlanFromToken(authToken)
+  return plan && plan.toLowerCase() !== 'free' ? TV_PRO_WS_URL : TV_WS_URL
+}
+
 export async function fetchTradingViewBars(opts: {
   symbol: string
   interval?: string
   bars?: number
   adjust?: 'splits' | 'dividends'
+  session?: TradingViewSession
   auth?: TradingViewAuthConfig
   timeoutMs?: number
   fetcher?: typeof globalThis.fetch
 }): Promise<TradingViewBar[]> {
   const tvSymbol = await resolveExactTradingViewSymbol(opts.symbol, opts.fetcher)
   const tvInterval = INTERVAL_MAP[String(opts.interval || '1D').trim()] || '1D'
-  const count = Math.max(10, Math.min(Number(opts.bars || 320), 5000))
+  const count = Math.max(10, Math.min(Number(opts.bars || 320), TV_MAX_BARS))
   const intraday = !['1D', '1W', '1M'].includes(tvInterval)
   const authToken = await resolveTradingViewAuthToken(opts.auth, opts.fetcher)
-  const sessionId = `cs_${Math.random().toString(36).slice(2, 14)}`
-  const symSpec = JSON.stringify({ symbol: tvSymbol, adjustment: opts.adjust || 'splits' })
+  const symPayload: Record<string, string> = { symbol: tvSymbol, adjustment: opts.adjust || 'splits' }
+  if (opts.session === 'extended') symPayload.session = 'extended'
+  const symSpec = JSON.stringify(symPayload)
   const timeoutMs = opts.timeoutMs ?? 15_000
+  const primaryUrl = resolveTvWsUrl(authToken)
+  try {
+    return await fetchTvBarsFromUrl({ wsUrl: primaryUrl, tvSymbol, tvInterval, count, intraday, authToken, symSpec, timeoutMs })
+  } catch (err) {
+    if (primaryUrl !== TV_PRO_WS_URL && err instanceof Error && err.message === 'TV_REDIRECT_TO_PRO') {
+      return fetchTvBarsFromUrl({ wsUrl: TV_PRO_WS_URL, tvSymbol, tvInterval, count, intraday, authToken, symSpec, timeoutMs })
+    }
+    throw err
+  }
+}
+
+function fetchTvBarsFromUrl(params: {
+  wsUrl: string
+  tvSymbol: string
+  tvInterval: string
+  count: number
+  intraday: boolean
+  authToken: string
+  symSpec: string
+  timeoutMs: number
+}): Promise<TradingViewBar[]> {
+  const { wsUrl, tvSymbol, tvInterval, count, intraday, authToken, symSpec, timeoutMs } = params
+  const sessionId = `cs_${Math.random().toString(36).slice(2, 14)}`
 
   return new Promise<TradingViewBar[]>((resolve, reject) => {
     const WsCtor = globalThis.WebSocket as unknown as new (url: string, opts?: unknown) => WebSocket
@@ -247,7 +334,7 @@ export async function fetchTradingViewBars(opts: {
       reject(new Error('Runtime WebSocket is unavailable'))
       return
     }
-    const ws = new WsCtor(TV_WS_URL, { headers: { Origin: TV_ORIGIN, 'User-Agent': TV_UA } })
+    const ws = new WsCtor(wsUrl, { headers: { Origin: TV_ORIGIN, 'User-Agent': TV_UA } })
     let collected: number[][] = []
     let settled = false
     const finish = (fn: () => void) => {
@@ -278,6 +365,10 @@ export async function fetchTradingViewBars(opts: {
         if (!frame.startsWith('{')) continue
         let pkt: Record<string, unknown>
         try { pkt = JSON.parse(frame) as Record<string, unknown> } catch { continue }
+        if (pkt.m === 'redirect_to_pro') {
+          finish(() => reject(new Error('TV_REDIRECT_TO_PRO')))
+          return
+        }
         if (pkt.m === 'symbol_error') {
           finish(() => reject(new Error(`TradingView 标的无效: ${tvSymbol}（请填写股票代码如 GOOGL/NVDA 而非公司名称；若为付费交易所标的请检查订阅权限）`)))
           return
@@ -350,17 +441,30 @@ function usCandidateSymbols(raw: string): { canonical: string; candidates: strin
   return { canonical, candidates: [`NASDAQ:${ticker}`, `NYSE:${ticker}`, `AMEX:${ticker}`] }
 }
 
+const GLOBAL_SCANNER_SYMBOLS = new Set([
+  'TVC:DXY', 'TVC:US10Y', 'TVC:US02Y', 'TVC:GOLD', 'TVC:USOIL', 'TVC:UKOIL', 'SP:SPX',
+  'CRYPTOCAP:BTC.D', 'CRYPTOCAP:ETH.D', 'CRYPTOCAP:USDT.D', 'CRYPTOCAP:OTHERS.D',
+  'CRYPTOCAP:TOTAL', 'CRYPTOCAP:TOTAL2', 'CRYPTOCAP:TOTAL3', 'BINANCE:BTCUSDT.P',
+])
+
+function isGlobalScannerSymbol(symbol: string): boolean {
+  return GLOBAL_SCANNER_SYMBOLS.has(symbol) || symbol.startsWith('CRYPTOCAP:') || symbol.endsWith('.P')
+}
+
 export async function fetchTradingViewQuotes(
   symbols: string[],
   fetcher: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<Record<string, TradingViewQuote>> {
   const usTickerSet = new Set<string>()
   const cryptoTickerSet = new Set<string>()
+  const globalTickerSet = new Set<string>()
   const usAliases: Array<{ canonical: string; candidates: string[] }> = []
   for (const raw of symbols) {
     if (!raw.trim() || isCnAshareSymbol(raw)) continue
     const tvSym = normalizeTradingViewSymbol(raw)
-    if (detectTradingViewMarket(tvSym) === 'crypto') {
+    if (isGlobalScannerSymbol(tvSym)) {
+      globalTickerSet.add(tvSym)
+    } else if (detectTradingViewMarket(tvSym) === 'crypto') {
       cryptoTickerSet.add(tvSym)
     } else {
       const entry = usCandidateSymbols(raw)
@@ -373,6 +477,7 @@ export async function fetchTradingViewQuotes(
   const jobs: Array<[string, string[], TradingViewMarket]> = [
     [TV_SCANNER_AMERICA, Array.from(usTickerSet), 'us'],
     [TV_SCANNER_CRYPTO, Array.from(cryptoTickerSet), 'crypto'],
+    [TV_SCANNER_GLOBAL, Array.from(globalTickerSet), 'us'],
   ]
   await Promise.all(jobs.map(async ([url, tickers, market]) => {
     if (tickers.length === 0) return
@@ -381,10 +486,11 @@ export async function fetchTradingViewQuotes(
       const sym = String(row.s || '')
       const d = row.d || []
       if (!sym || d.length < cols.length) continue
+      const resolvedMarket: TradingViewMarket = detectTradingViewMarket(sym) === 'crypto' ? 'crypto' : market
       out[sym] = {
         symbol: sym,
         name: String(d[1] || d[0] || sym),
-        market,
+        market: resolvedMarket,
         open: numOrNull(d[2]),
         high: numOrNull(d[3]),
         low: numOrNull(d[4]),
@@ -403,6 +509,18 @@ export async function fetchTradingViewQuotes(
   return out
 }
 
+function epochSecToIsoDate(v: unknown): string | null {
+  const n = numOrNull(v)
+  if (n == null || n <= 0) return null
+  const ms = n > 1e12 ? n : n * 1000
+  return new Date(ms).toISOString().slice(0, 10)
+}
+
+function ratioPct(num: number | null, den: number | null): number | null {
+  if (num == null || den == null || den <= 0) return null
+  return Number(((num / den) * 100).toFixed(2))
+}
+
 export async function fetchTradingViewFundamentals(
   rawSymbol: string,
   fetcher: typeof globalThis.fetch = globalThis.fetch,
@@ -410,7 +528,7 @@ export async function fetchTradingViewFundamentals(
   const tvSym = await resolveExactTradingViewSymbol(rawSymbol, fetcher)
   const market = detectTradingViewMarket(tvSym)
   if (market === 'crypto') {
-    const cols = ['close', 'change', 'volume', '24h_vol|5', 'market_cap_calc', 'RSI', 'Volatility.D']
+    const cols = ['close', 'change', 'volume', '24h_vol|5', 'market_cap_calc', 'RSI', 'ADX', 'ATR', 'Volatility.D', 'Recommend.All', 'relative_volume_10d_calc']
     const rows = await scannerPost(TV_SCANNER_CRYPTO, { symbols: { tickers: [tvSym] }, columns: cols }, fetcher)
     const d = rows[0]?.d
     if (!d) return null
@@ -422,46 +540,110 @@ export async function fetchTradingViewFundamentals(
       volume_24h: numOrNull(d[3]) ?? numOrNull(d[2]),
       market_cap: numOrNull(d[4]),
       rsi: numOrNull(d[5]),
-      volatility_d: numOrNull(d[6]),
+      adx: numOrNull(d[6]),
+      atr: numOrNull(d[7]),
+      volatility_d: numOrNull(d[8]),
+      recommend_all: numOrNull(d[9]),
+      relative_volume_10d: numOrNull(d[10]),
     }
   }
   const cols = [
     'description', 'sector', 'industry', 'market_cap_basic', 'return_on_equity',
-    'earnings_per_share_basic_ttm', 'price_earnings_ttm', 'total_revenue_yoy_growth_ttm',
+    'earnings_per_share_basic_ttm', 'book_value_per_share_fq', 'price_earnings_ttm', 'total_revenue_yoy_growth_ttm',
     'net_income_yoy_growth_ttm', 'gross_margin_ttm', 'net_margin_ttm',
     'debt_to_equity', 'free_cash_flow_margin_ttm',
+    'total_liabilities_fq', 'total_assets_fq', 'cash_f_operating_activities_ttm', 'total_revenue_ttm',
+    'fiscal_period_end_current', 'earnings_release_date', 'earnings_release_next_date', 'earnings_per_share_forecast_next_fq',
+    'relative_volume_intraday|5', 'relative_volume_10d_calc', 'VWAP', 'RSI', 'ADX', 'ATR',
+    'premarket_close', 'premarket_change', 'premarket_volume',
+    'postmarket_close', 'postmarket_change', 'postmarket_volume',
+    'Recommend.All', 'recommendation_mark', 'price_target_1y', 'price_target_median',
   ]
   const rows = await scannerPost(TV_SCANNER_AMERICA, { symbols: { tickers: [tvSym] }, columns: cols }, fetcher)
   const d = rows[0]?.d
   if (!d) return null
+  const val = Object.fromEntries(cols.map((col, idx) => [col, d[idx]])) as Record<string, unknown>
   return {
     symbol: tvSym,
     market: 'us',
-    name: String(d[0] || tvSym),
-    sector: String(d[1] || ''),
-    industry: String(d[2] || ''),
-    market_cap: numOrNull(d[3]),
-    roe: numOrNull(d[4]),
-    eps_basic: numOrNull(d[5]),
-    pe_ttm: numOrNull(d[6]),
-    revenue_yoy: numOrNull(d[7]),
-    net_income_yoy: numOrNull(d[8]),
-    gross_margin: numOrNull(d[9]),
-    net_margin: numOrNull(d[10]),
-    debt_to_asset_ratio: numOrNull(d[11]),
-    operating_cash_to_revenue: numOrNull(d[12]),
+    name: String(val.description || tvSym),
+    sector: String(val.sector || ''),
+    industry: String(val.industry || ''),
+    market_cap: numOrNull(val.market_cap_basic),
+    roe: numOrNull(val.return_on_equity),
+    eps_basic: numOrNull(val.earnings_per_share_basic_ttm),
+    bps: numOrNull(val.book_value_per_share_fq),
+    pe_ttm: numOrNull(val.price_earnings_ttm),
+    revenue_yoy: numOrNull(val.total_revenue_yoy_growth_ttm),
+    net_income_yoy: numOrNull(val.net_income_yoy_growth_ttm),
+    gross_margin: numOrNull(val.gross_margin_ttm),
+    net_margin: numOrNull(val.net_margin_ttm),
+    debt_to_equity: numOrNull(val.debt_to_equity),
+    free_cash_flow_margin_ttm: numOrNull(val.free_cash_flow_margin_ttm),
+    debt_to_asset_ratio: ratioPct(numOrNull(val.total_liabilities_fq), numOrNull(val.total_assets_fq)),
+    operating_cash_to_revenue: ratioPct(numOrNull(val.cash_f_operating_activities_ttm), numOrNull(val.total_revenue_ttm)),
+    period_end: epochSecToIsoDate(val.fiscal_period_end_current),
+    announce_date: epochSecToIsoDate(val.earnings_release_date),
+    earnings_release_date: epochSecToIsoDate(val.earnings_release_date),
+    earnings_release_next_date: epochSecToIsoDate(val.earnings_release_next_date),
+    eps_forecast_next_fq: numOrNull(val.earnings_per_share_forecast_next_fq),
+    relative_volume_intraday: numOrNull(val['relative_volume_intraday|5']),
+    relative_volume_10d: numOrNull(val.relative_volume_10d_calc),
+    vwap: numOrNull(val.VWAP),
+    rsi: numOrNull(val.RSI),
+    adx: numOrNull(val.ADX),
+    atr: numOrNull(val.ATR),
+    premarket_close: numOrNull(val.premarket_close),
+    premarket_change: numOrNull(val.premarket_change),
+    premarket_volume: numOrNull(val.premarket_volume),
+    postmarket_close: numOrNull(val.postmarket_close),
+    postmarket_change: numOrNull(val.postmarket_change),
+    postmarket_volume: numOrNull(val.postmarket_volume),
+    recommend_all: numOrNull(val['Recommend.All']),
+    recommendation_mark: numOrNull(val.recommendation_mark),
+    price_target_1y: numOrNull(val.price_target_1y),
+    price_target_median: numOrNull(val.price_target_median),
   }
+}
+
+export interface TradingViewOverviewDerived {
+  yield_spread_10y_2y_bps: number | null
+  hyg_lqd_ratio: number | null
+  btc_perp_basis_pct: number | null
 }
 
 export async function fetchTradingViewOverview(
   fetcher: typeof globalThis.fetch = globalThis.fetch,
-): Promise<{ tradeDate: string; source: 'tradingview'; benchmarks: TradingViewQuote[] }> {
-  const symbols = ['AMEX:SPY', 'NASDAQ:QQQ', 'AMEX:IWM', 'TVC:VIX', 'BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'CRYPTOCAP:TOTAL']
-  const map = await fetchTradingViewQuotes(symbols, fetcher)
+): Promise<{
+  tradeDate: string
+  source: 'tradingview'
+  benchmarks: TradingViewQuote[]
+  macro: TradingViewQuote[]
+  cryptoStructure: TradingViewQuote[]
+  derived: TradingViewOverviewDerived
+}> {
+  const coreSymbols = ['AMEX:SPY', 'NASDAQ:QQQ', 'AMEX:IWM', 'TVC:VIX', 'BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'CRYPTOCAP:TOTAL']
+  const macroSymbols = ['NYSE:TRIN', 'TVC:DXY', 'TVC:US10Y', 'TVC:US02Y', 'AMEX:HYG', 'AMEX:LQD', 'NASDAQ:TLT', 'AMEX:GLD', 'TVC:USOIL']
+  const cryptoSymbols = ['BINANCE:BTCUSDT.P', 'CRYPTOCAP:TOTAL2', 'CRYPTOCAP:TOTAL3', 'CRYPTOCAP:BTC.D', 'CRYPTOCAP:ETH.D', 'CRYPTOCAP:USDT.D']
+  const map = await fetchTradingViewQuotes([...coreSymbols, ...macroSymbols, ...cryptoSymbols], fetcher)
+  const pick = (syms: string[]) => syms.map((sym) => map[sym]).filter((item): item is TradingViewQuote => Boolean(item))
+  const us10y = map['TVC:US10Y']?.close ?? null
+  const us02y = map['TVC:US02Y']?.close ?? null
+  const hyg = map['AMEX:HYG']?.close ?? null
+  const lqd = map['AMEX:LQD']?.close ?? null
+  const btcSpot = map['BINANCE:BTCUSDT']?.close ?? null
+  const btcPerp = map['BINANCE:BTCUSDT.P']?.close ?? null
   return {
     tradeDate: new Date().toISOString().slice(0, 10),
     source: 'tradingview',
-    benchmarks: symbols.map((sym) => map[sym]).filter((item): item is TradingViewQuote => Boolean(item)),
+    benchmarks: pick(coreSymbols),
+    macro: pick(macroSymbols),
+    cryptoStructure: pick(cryptoSymbols),
+    derived: {
+      yield_spread_10y_2y_bps: us10y != null && us02y != null ? Number(((us10y - us02y) * 100).toFixed(1)) : null,
+      hyg_lqd_ratio: hyg != null && lqd != null && lqd > 0 ? Number((hyg / lqd).toFixed(4)) : null,
+      btc_perp_basis_pct: btcPerp != null && btcSpot != null && btcSpot > 0 ? Number((((btcPerp - btcSpot) / btcSpot) * 100).toFixed(3)) : null,
+    },
   }
 }
 

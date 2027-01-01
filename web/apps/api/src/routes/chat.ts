@@ -757,8 +757,8 @@ function buildReadTools(deps: ToolDeps, userId: string, model: unknown) {
     view_portfolio: tool({ description: '查看用户当前持仓列表和可用资金。', inputSchema: z.object({}), execute: () => withToolTimeout('view_portfolio', READ_TOOL_TIMEOUT_MS, () => execViewPortfolio(deps, userId)) }),
     market_overview: tool({ description: '查看当前/最新大盘行情信号。', inputSchema: z.object({}), execute: () => withToolTimeout('market_overview', READ_TOOL_TIMEOUT_MS, () => execMarketOverview(deps)) }),
     market_history: tool({ description: '回看美股/加密货币基准过去N个交易日K线（TradingView），分析量价关系和威科夫阶段。', inputSchema: z.object({ days: z.number().nullable(), index: z.enum(['spy', 'qqq', 'iwm', 'vix', 'btc', 'eth']).nullable() }), execute: ({ days, index }) => withToolTimeout('market_history', LLM_TOOL_TIMEOUT_MS, () => execMarketHistory(deps, userId, model, days ?? 100, index ?? 'spy')) }),
-    query_recommendations: tool({ description: '查询形态复盘记录。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => withToolTimeout('query_recommendations', READ_TOOL_TIMEOUT_MS, () => execQueryRecommendations(deps, limit)) }),
-    query_attribution: tool({ description: '查询远端策略归因治理器、operator_summary、latest_policy_display、latest_execution_summary、promotion_checklist 和 latest_operations；本地 --no-write 报告需走 CLI/MCP。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => withToolTimeout('query_attribution', READ_TOOL_TIMEOUT_MS, () => execQueryAttribution(deps, limit)) }),
+    query_recommendations: tool({ description: '查询历史推荐/待确认信号与收益跟踪记录（自托管模式读取本地信号账本）。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => withToolTimeout('query_recommendations', READ_TOOL_TIMEOUT_MS, () => execQueryRecommendations(deps, limit)) }),
+    query_attribution: tool({ description: '查询策略归因报告、胜率分桶、噪音信号标记与下一步建议（自托管模式读取本地归因快照）。', inputSchema: z.object({ limit: z.number() }), execute: ({ limit }) => withToolTimeout('query_attribution', READ_TOOL_TIMEOUT_MS, () => execQueryAttribution(deps, limit)) }),
   }
 }
 

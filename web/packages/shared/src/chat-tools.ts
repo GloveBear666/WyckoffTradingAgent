@@ -19,6 +19,7 @@ import {
 } from './agent-market'
 import { buildValuePrompt, buildValueScore } from './agent-value'
 import { checkPriceBasis, formatPriceBasisNote } from './price-basis'
+import { deriveSignalCaptureFromAnalysis } from './signal-ledger'
 import {
   attributionFormalDynamicLabel,
   attributionGovernorStatusLabel,
@@ -352,9 +353,38 @@ export function buildValueAgentDigest(snapshot: ValueSnapshot): string {
     `价值面评级：${score.label}`,
     `质量信号：${strengths}`,
     `风险信号：${risks}`,
+    ...formatTradingViewContextLines(snapshot.metrics),
   ]
   if (score.severe) lines.push('严重风险：多项核心指标同时恶化或高杠杆叠加亏损，建议仅作观察/规避，不作为加仓依据。')
   return lines.join('\n')
+}
+
+function formatTradingViewContextLines(m: NonNullable<ValueSnapshot['metrics']>): string[] {
+  const out: string[] = []
+  const fmtPct = (v: number | undefined) => (v != null ? `${v >= 0 ? '+' : ''}${v.toFixed(2)}%` : '')
+  if (m.earnings_release_next_date || m.earnings_release_date) {
+    const eps = m.eps_forecast_next_fq != null ? `（下季预期 EPS ${m.eps_forecast_next_fq.toFixed(2)}）` : ''
+    out.push(`财报日历：上次 ${m.earnings_release_date || '--'} | 下次 ${m.earnings_release_next_date || '--'}${eps}`)
+  }
+  const extParts: string[] = []
+  if (m.premarket_close != null) extParts.push(`盘前 ${m.premarket_close.toFixed(2)} (${fmtPct(m.premarket_change)})`)
+  if (m.postmarket_close != null) extParts.push(`盘后 ${m.postmarket_close.toFixed(2)} (${fmtPct(m.postmarket_change)})`)
+  if (extParts.length > 0) out.push(`扩展时段：${extParts.join(' | ')}`)
+  const flowParts: string[] = []
+  if (m.relative_volume_intraday != null) flowParts.push(`盘中量比 ${m.relative_volume_intraday.toFixed(2)}x`)
+  if (m.relative_volume_10d != null) flowParts.push(`10日量比 ${m.relative_volume_10d.toFixed(2)}x`)
+  if (m.vwap != null) flowParts.push(`VWAP ${m.vwap.toFixed(2)}`)
+  if (m.rsi != null) flowParts.push(`RSI ${m.rsi.toFixed(1)}`)
+  if (m.adx != null) flowParts.push(`ADX ${m.adx.toFixed(1)}`)
+  if (m.atr != null) flowParts.push(`ATR ${m.atr.toFixed(2)}`)
+  if (flowParts.length > 0) out.push(`量能与波动：${flowParts.join(' | ')}`)
+  const consensusParts: string[] = []
+  if (m.recommendation_mark != null) consensusParts.push(`分析师评分 ${m.recommendation_mark.toFixed(2)}（1强买-5强卖）`)
+  if (m.price_target_median != null) consensusParts.push(`中位目标价 $${m.price_target_median.toFixed(2)}`)
+  if (m.debt_to_equity != null) consensusParts.push(`Debt/Equity ${m.debt_to_equity.toFixed(2)}`)
+  if (m.free_cash_flow_margin_ttm != null) consensusParts.push(`FCF Margin ${m.free_cash_flow_margin_ttm.toFixed(2)}%`)
+  if (consensusParts.length > 0) out.push(`估值与共识校准：${consensusParts.join(' | ')}`)
+  return out
 }
 
 export async function fetchQuotes(
@@ -429,20 +459,34 @@ export async function execViewPortfolio(deps: ToolDeps, userId: string): Promise
   ].join('\n')
 }
 
+function formatOverviewQuoteLine(b: { name: string; symbol: string; close: number | null; changePct: number | null }): string {
+  const price = b.close != null ? b.close.toFixed(b.close >= 1000 ? 1 : (b.close >= 10 ? 2 : 3)) : '--'
+  const pct = b.changePct != null ? `${b.changePct >= 0 ? '+' : ''}${b.changePct.toFixed(2)}%` : '--'
+  return `- ${b.name} (${b.symbol}): ${price} (${pct})`
+}
+
 export async function execMarketOverview(_deps: ToolDeps): Promise<string> {
   try {
     const overview = await fetchTradingViewOverview()
     if (!overview.benchmarks.length) return '暂无最新美股/加密货币市场快照'
     const lines = [
-      `数据来源：TradingView（美股 & 加密货币）`,
+      '数据来源：TradingView（美股、宏观流动性与加密货币结构）',
       `数据日期：${overview.tradeDate} (UTC)`,
       '',
-      ...overview.benchmarks.map((b) => {
-        const price = b.close != null ? b.close.toFixed(b.close >= 1000 ? 1 : 2) : '--'
-        const pct = b.changePct != null ? `${b.changePct >= 0 ? '+' : ''}${b.changePct.toFixed(2)}%` : '--'
-        return `- ${b.name} (${b.symbol}): ${price} (${pct})`
-      }),
+      '### 核心基准',
+      ...overview.benchmarks.map(formatOverviewQuoteLine),
     ]
+    if (overview.macro.length > 0) {
+      lines.push('', '### 宽度、利率与跨资产宏观', ...overview.macro.map(formatOverviewQuoteLine))
+    }
+    if (overview.cryptoStructure.length > 0) {
+      lines.push('', '### 加密货币结构与轮动', ...overview.cryptoStructure.map(formatOverviewQuoteLine))
+    }
+    const derivedParts: string[] = []
+    if (overview.derived.yield_spread_10y_2y_bps != null) derivedParts.push(`10Y-2Y利差 ${overview.derived.yield_spread_10y_2y_bps} bps`)
+    if (overview.derived.hyg_lqd_ratio != null) derivedParts.push(`HYG/LQD信用比 ${overview.derived.hyg_lqd_ratio}`)
+    if (overview.derived.btc_perp_basis_pct != null) derivedParts.push(`BTC永续基差 ${overview.derived.btc_perp_basis_pct >= 0 ? '+' : ''}${overview.derived.btc_perp_basis_pct}%`)
+    if (derivedParts.length > 0) lines.push('', `派生指标：${derivedParts.join(' | ')}`)
     return lines.join('\n')
   } catch (err) {
     return `无法获取美股/加密货币大盘快照：${err instanceof Error ? err.message : String(err)}`
@@ -568,9 +612,6 @@ const NEWS_SENTIMENT_LABEL: Record<NewsSentiment, string> = {
 }
 
 export async function execQueryRecommendations(deps: ToolDeps, limit: number): Promise<string> {
-  if (deps.selfHost) {
-    return '当前为本地自托管模式，未接入远端历史形态复盘库（recommendation_tracking / signal_pending）。请改用 analyze_stock、intraday_analysis 或 market_history 基于实时 TradingView 行情分析。'
-  }
   const [recommendations, signals] = await Promise.all([
     fetchRecommendationReviewRows(deps, limit),
     fetchSignalPendingReviewRows(deps, limit),
@@ -578,6 +619,9 @@ export async function execQueryRecommendations(deps: ToolDeps, limit: number): P
   const data = dedupeTrackingRows(recommendations.concat(signals))
     .sort((a, b) => reviewDateNumber(b.recommend_date) - reviewDateNumber(a.recommend_date))
     .slice(0, Math.max(limit, 0))
+  if (data.length === 0 && deps.selfHost) {
+    return '暂无本地信号复盘记录。可通过 TradingView Webhook（POST /api/signals/webhook/tradingview）、读盘室 analyze_stock 或 /tracking 页录入信号并刷新收益。'
+  }
   return formatPatternReviewDigest(data)
 }
 
@@ -660,17 +704,18 @@ function jsonMapOrNull(value: unknown): Record<string, unknown> | null {
 }
 
 export async function execQueryAttribution(deps: ToolDeps, limit: number): Promise<string> {
-  if (deps.selfHost) {
-    return '当前为本地自托管模式，未接入远端策略归因库（strategy_attribution_reports）。'
-  }
-  const { data } = await deps.supabase
+  const baseQuery = deps.supabase
     .from('strategy_attribution_reports')
-    .select('report_date,window_start,window_end,shadow_diff_stats_json,recommendations_json')
-    .eq('market', 'cn')
+    .select('report_date,market,window_start,window_end,shadow_diff_stats_json,recommendations_json')
+  const scopedQuery = deps.selfHost ? baseQuery : baseQuery.eq('market', 'cn')
+  const { data } = await scopedQuery
     .order('report_date', { ascending: false })
     .limit(Math.max(Math.trunc(limit) || 1, 1))
 
   if (!data || data.length === 0) {
+    if (deps.selfHost) {
+      return '暂无本地策略归因报告。请先通过 TradingView Webhook、analyze_stock 或 /tracking 页累积信号样本，再在 /attribution 或 /tracking 页点击「刷新收益并重算归因」。'
+    }
     return '暂无策略归因报告；Web 只读取远端 strategy_attribution_reports，本地 --no-write 报告请用 CLI/MCP 的 query_history(source="attribution") 查看。'
   }
   const latestDate = String(data[0]!.report_date || '')
@@ -688,9 +733,12 @@ function formatAttributionReport(row: Record<string, unknown>): string {
   const operations = jsonMapOrNull(shadow.policy_operations_brief) || {}
   const latest = jsonMapOrNull(shadow.latest) || {}
   const actions = jsonArray(row.recommendations_json).filter(isSignalAction).slice(0, 8)
+  const sourceLine = row.market === 'us_crypto'
+    ? '数据来源：本地自托管 strategy_attribution_reports（TradingView 收益回填，未扣滑点/手续费）'
+    : '数据来源：远端 strategy_attribution_reports（Web 不读取本地 --no-write 报告）'
   return [
     `策略归因报告 ${String(row.report_date || '-')}`,
-    '数据来源：远端 strategy_attribution_reports（Web 不读取本地 --no-write 报告）',
+    sourceLine,
     `窗口：${String(row.window_start || '-')} 至 ${String(row.window_end || '-')}`,
     attributionGovernorLine(governor),
     `下一步：${String(governor.next_action_summary || '-')}`,
@@ -1254,15 +1302,59 @@ chart_plan 字段用于前端作图，填写规则：
       prompt: userPrompt,
       output: Output.object({ schema: ANALYZE_STOCK_OUTPUT_SCHEMA }),
     })
-    return withAnalyzeQuality(normalizeAnalyzeOutput(result.output, result.text), quality, contextPack, kline)
+    const finalResult = withAnalyzeQuality(normalizeAnalyzeOutput(result.output, result.text), quality, contextPack, kline)
+    await persistLocalAnalysisObservation(deps, code, name, finalResult, kline).catch(() => undefined)
+    return finalResult
   } catch {
     const fallback = await deps.generateText({
       model: model as Parameters<typeof GenerateTextFn>[0]['model'],
       system: systemPrompt + '\n\n请用纯 JSON 输出，字段: summary, phase, confidence, support, resistance, action, risk, markdown。',
       prompt: userPrompt,
     })
-    return withAnalyzeQuality(parseAnalyzeFallback(fallback.text, code, name), quality, contextPack, kline)
+    const finalResult = withAnalyzeQuality(parseAnalyzeFallback(fallback.text, code, name), quality, contextPack, kline)
+    await persistLocalAnalysisObservation(deps, code, name, finalResult, kline).catch(() => undefined)
+    return finalResult
   }
+}
+
+async function persistLocalAnalysisObservation(
+  deps: ToolDeps,
+  code: string,
+  name: string | null,
+  result: AnalyzeStockResult,
+  kline: KlineRow[],
+): Promise<void> {
+  if (!deps.selfHost || result.data_source === 'none' || kline.length === 0) return
+  const latest = kline[kline.length - 1]
+  const capture = deriveSignalCaptureFromAnalysis({
+    code,
+    name,
+    phase: result.phase,
+    confidence: result.confidence,
+    support: result.support,
+    resistance: result.resistance,
+    action: result.action,
+    summary: result.summary,
+    latestDate: result.data_asof ?? latest?.date ?? null,
+    latestClose: latest?.close ?? null,
+    events: result.chart_plan?.events ?? null,
+  })
+  if (!capture) return
+  await deps.supabase.from('signal_pending').insert({
+    code: capture.code,
+    name: capture.name,
+    signal_type: capture.signal_type,
+    signal_date: capture.signal_date,
+    source: capture.source,
+    signal_score: capture.signal_score,
+    snap_close: capture.initial_price,
+    is_ai_recommended: capture.is_ai_recommended,
+    phase: capture.phase,
+    action: capture.action,
+    support: capture.support,
+    resistance: capture.resistance,
+    reason: capture.reason,
+  })
 }
 
 function buildAnalyzeError(code: string, name: string | null, message: string): AnalyzeStockResult {

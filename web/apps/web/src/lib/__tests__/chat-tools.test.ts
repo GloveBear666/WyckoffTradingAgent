@@ -219,16 +219,44 @@ describe('execMarketHistory', () => {
 })
 
 describe('execQueryRecommendations', () => {
-  it('returns an explicit notice in self-host mode without querying missing historical tables', async () => {
-    const deps = { ...createMockDeps({}), selfHost: true }
+  it('queries local self-host tables and returns actionable empty notices when no signals exist', async () => {
+    const deps = { ...createMockDeps({ recommendation_tracking: [], signal_pending: [], strategy_attribution_reports: [] }), selfHost: true }
     const result = await execQueryRecommendations(deps, 10)
-    expect(result).toContain('本地自托管模式')
-    expect(result).toContain('TradingView')
-    expect(deps.supabase.from).not.toHaveBeenCalled()
+    expect(result).toContain('暂无本地信号复盘记录')
+    expect(result).toContain('TradingView Webhook')
+    expect(deps.supabase.from).toHaveBeenCalledWith('recommendation_tracking')
+    expect(deps.supabase.from).toHaveBeenCalledWith('signal_pending')
 
     const attribution = await execQueryAttribution(deps, 5)
-    expect(attribution).toContain('本地自托管模式')
-    expect(deps.supabase.from).not.toHaveBeenCalled()
+    expect(attribution).toContain('暂无本地策略归因报告')
+    expect(attribution).toContain('/attribution')
+    expect(deps.supabase.from).toHaveBeenCalledWith('strategy_attribution_reports')
+  })
+
+  it('formats local self-host attribution reports with us_crypto source label', async () => {
+    const deps = {
+      ...createMockDeps({
+        strategy_attribution_reports: [
+          {
+            report_date: '2026-07-04',
+            market: 'us_crypto',
+            window_start: '2026-05-05',
+            window_end: '2026-07-04',
+            shadow_diff_stats_json: {
+              policy_governor: { status: 'insufficient_sample', horizon: '5', summary: '样本不足' },
+              policy_execution_state: { funnel_dynamic_policy: 'off', horizon: '5', scope: 'local_selfhost' },
+              policy_operations_brief: { operator_summary: '样本不足' },
+              latest: { diff_added_sample: [], diff_removed_sample: [] },
+            },
+            recommendations_json: [],
+          },
+        ],
+      }),
+      selfHost: true,
+    }
+    const result = await execQueryAttribution(deps, 1)
+    expect(result).toContain('本地自托管 strategy_attribution_reports')
+    expect(result).toContain('未扣滑点/手续费')
   })
 
   it('returns no-data message when empty', async () => {

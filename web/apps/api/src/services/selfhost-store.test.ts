@@ -112,7 +112,7 @@ describe('selfhost-store', () => {
       .order('buy_dt', { ascending: false })
       .limit(10)
     expect(matched.error).toBeNull()
-    expect((matched.data as Array<{ code: string }>).map((row) => row.code)).toEqual(['NASDAQ:AAPL', 'BINANCE:BTCUSDT'])
+    expect((matched.data as Array<{ code: string }>).map((row) => row.code)).toEqual(['BINANCE:BTCUSDT', 'NASDAQ:AAPL'])
 
     const none = await db.from('portfolio_positions').select('code').in('code', [])
     expect(none.data).toEqual([])

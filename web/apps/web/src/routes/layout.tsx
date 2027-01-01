@@ -8,7 +8,7 @@ import { MarketBar } from '@/components/market-bar'
 import { usePreferences, type Locale } from '@/lib/preferences'
 import { useSupabaseAuth } from '@/lib/auth-session'
 
-const SELFHOST_HIDDEN_ROUTES = new Set(['/shadow', '/tracking', '/attribution'])
+const SELFHOST_HIDDEN_ROUTES = new Set(['/shadow'])
 const navGroups = isSelfHostWeb
   ? APP_NAV_GROUPS.map((group) => ({
       ...group,

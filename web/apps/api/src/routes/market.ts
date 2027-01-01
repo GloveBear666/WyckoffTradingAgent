@@ -6,6 +6,7 @@ import {
   fetchTradingViewOverview,
   fetchTradingViewQuotes,
   searchTradingViewSymbols,
+  verifyTradingViewAuth,
   type TradingViewAuthConfig,
 } from '@wyckoff/shared'
 import type { Env } from '../app'
@@ -76,11 +77,12 @@ marketRoutes.get('/klines', async (c) => {
   const interval = c.req.query('interval') || '1D'
   const bars = Number(c.req.query('bars') || 320)
   const adjust = c.req.query('adjust') === 'dividends' ? 'dividends' : 'splits'
+  const session = c.req.query('session') === 'extended' ? 'extended' : 'regular'
   try {
     assertSupportedTvSymbol(symbol)
     const auth = await resolveTvAuth(c.env)
-    const rows = await fetchTradingViewBars({ symbol, interval, bars, adjust, auth })
-    return c.json({ symbol, interval, source: 'tradingview', data: rows })
+    const rows = await fetchTradingViewBars({ symbol, interval, bars, adjust, session, auth })
+    return c.json({ symbol, interval, session, source: 'tradingview', data: rows })
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'TradingView klines failed'
     return c.json({ error: msg }, msg.includes('仅支持美股与加密货币') ? 400 : 502)
@@ -92,23 +94,41 @@ marketRoutes.post('/test', async (c) => {
     tradingview_session_id?: string
     tradingview_session_id_sign?: string
   }
+  const saved = isSelfHostMode(c.env) ? await loadSelfHostSettings(c.env, c.get('auth').userId) : {}
   const auth: TradingViewAuthConfig = {
-    sessionId: body.tradingview_session_id?.trim() || c.env.TRADINGVIEW_SESSION_ID?.trim() || undefined,
-    sessionIdSign: body.tradingview_session_id_sign?.trim() || c.env.TRADINGVIEW_SESSION_ID_SIGN?.trim() || undefined,
+    sessionId: body.tradingview_session_id?.trim() || String(saved.tradingview_session_id || c.env.TRADINGVIEW_SESSION_ID || '').trim() || undefined,
+    sessionIdSign: body.tradingview_session_id_sign?.trim() || String(saved.tradingview_session_id_sign || c.env.TRADINGVIEW_SESSION_ID_SIGN || '').trim() || undefined,
     authToken: c.env.TRADINGVIEW_AUTH_TOKEN?.trim() || undefined,
   }
   try {
+    const authStatus = await verifyTradingViewAuth(auth)
+    if (authStatus.mode !== 'public' && !authStatus.authenticated) {
+      return c.json({
+        ok: false,
+        source: 'tradingview',
+        mode: authStatus.mode,
+        authenticated: false,
+        token_exchange_ok: false,
+        reason: authStatus.reason,
+        error: `TradingView 订阅 Cookie 校验未通过：${authStatus.reason || '未能换取有效登录令牌'}`,
+      }, 422)
+    }
     const [quotes, bars] = await Promise.all([
       fetchTradingViewQuotes(['NASDAQ:AAPL', 'BINANCE:BTCUSDT']),
-      fetchTradingViewBars({ symbol: 'NASDAQ:AAPL', interval: '1D', bars: 15, auth, timeoutMs: 10_000 }),
+      fetchTradingViewBars({ symbol: 'NASDAQ:AAPL', interval: '1D', bars: 15, auth: { authToken: authStatus.token }, timeoutMs: 10_000 }),
     ])
+    const planLabel = authStatus.plan ? `，计划=${authStatus.plan}` : ''
+    const authSummary = authStatus.authenticated ? `订阅 Cookie 鉴权通过${planLabel}` : '当前为公开匿名通道'
     return c.json({
       ok: true,
       source: 'tradingview',
-      authenticated: Boolean(auth.sessionId || auth.authToken),
+      mode: authStatus.mode,
+      authenticated: authStatus.authenticated,
+      token_exchange_ok: authStatus.authenticated,
+      plan: authStatus.plan ?? null,
       sample_quotes: quotes,
       sample_bars: bars.length,
-      message: `TradingView 连通性正常（获取 ${bars.length} 根日 K，含美股与加密货币报价）`,
+      message: `TradingView 连通性正常（${authSummary}，获取 ${bars.length} 根日 K，含美股与加密货币报价）`,
     })
   } catch (err) {
     return c.json({ ok: false, error: err instanceof Error ? err.message : 'TradingView 连通性失败' }, 502)

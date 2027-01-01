@@ -70,6 +70,7 @@ docker compose up -d --build
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Google Gemini API Key 与默认模型（如 `gemini-2.5-flash` / `gemini-3.1-pro-preview`） |
 | `MUSE_API_KEY`, `MUSE_MODEL` | Meta Muse API Key 与模型（`muse-spark-1.3` / `muse-wonder-1.0` / `muse-ember-1.1`） |
 | `TRADINGVIEW_SESSION_ID`, `TRADINGVIEW_SESSION_ID_SIGN` | 可选：TradingView 订阅 Cookie（浏览器 DevTools → Application → Cookies → `tradingview.com`） |
+| `TRADINGVIEW_WEBHOOK_SECRET` | 可选：启用 `POST /api/signals/webhook/tradingview` 接收 TradingView 告警写入本地信号账本所需的共享密钥 |
 | `SELFHOST_AUTH_TOKEN` | 建议在公网暴露时设置（32+ 位随机字符） |
 | `ALLOWED_ORIGINS` | 反向代理公网域名白名单（逗号分隔） |
 

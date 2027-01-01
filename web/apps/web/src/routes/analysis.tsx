@@ -8,6 +8,7 @@ import { streamLLMResponseWithFallback, type LLMStreamStatus } from '@/lib/llm-s
 import { clearStreamFlush, scheduleStreamFlush } from '@/lib/stream-render'
 import { MarkdownContent } from '@/components/markdown'
 import { KlineChart } from '@/components/kline-chart'
+import { TradingViewContextStrip, formatTradingViewContextPrompt } from '@/components/tv-context-strip'
 import { NewsEventCards } from '@/components/news-event-cards'
 import { useNewsChartEvents } from '@/lib/news-chart-events'
 import { StockSearchBox, matchesSelectedQuery, useStockSearch, type StockSearchController } from '@/components/stock-search-box'
@@ -28,6 +29,8 @@ interface AnalysisResult {
   symbol: string
   name: string
   klineData: KlineRow[]
+  interval: string
+  session: 'regular' | 'extended'
   dataQuality: KlineDataQuality
   valueSnapshot: ValueSnapshot
   contextPack: AnalysisContextPack
@@ -60,7 +63,19 @@ export function AnalysisPage() {
       <div className="shrink-0 border-b border-border/70 pb-4">
         <h1 className="mb-4 text-xl font-semibold">{t('analysis.title')}</h1>
         <MissingConfigBanner prerequisites={prerequisites} />
-        <SearchForm search={search} loading={runner.loading} disabled={disabled} onAnalyze={runner.handleAnalyze} onClearError={() => runner.setError('')} />
+        <SearchForm
+          search={search}
+          loading={runner.loading}
+          disabled={disabled}
+          interval={runner.interval}
+          bars={runner.bars}
+          session={runner.session}
+          onIntervalChange={runner.setInterval}
+          onBarsChange={runner.setBars}
+          onSessionChange={runner.setSession}
+          onAnalyze={runner.handleAnalyze}
+          onClearError={() => runner.setError('')}
+        />
         {runner.error && <div className="mt-3 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-200">{runner.error}</div>}
       </div>
       <AnalysisContent
@@ -146,7 +161,13 @@ interface AnalysisRunnerState {
   step: AnalysisStep | null
   streamingReport: string
   modelStatus: LLMStreamStatus | null
-  earlyKline: { data: KlineRow[]; symbol: string; name: string; dataQuality: KlineDataQuality; valueSnapshot: ValueSnapshot; contextPack: AnalysisContextPack } | null
+  interval: string
+  bars: number
+  session: 'regular' | 'extended'
+  setInterval: Dispatch<SetStateAction<string>>
+  setBars: Dispatch<SetStateAction<number>>
+  setSession: Dispatch<SetStateAction<'regular' | 'extended'>>
+  earlyKline: { data: KlineRow[]; symbol: string; name: string; interval: string; session: 'regular' | 'extended'; dataQuality: KlineDataQuality; valueSnapshot: ValueSnapshot; contextPack: AnalysisContextPack } | null
   setError: Dispatch<SetStateAction<string>>
   handleAnalyze: () => void
 }
@@ -158,9 +179,12 @@ function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dis
   const [result, setResult] = useState<AnalysisResult | null>(null)
   const [error, setError] = useState('')
   const [step, setStep] = useState<AnalysisStep | null>(null)
+  const [interval, setInterval] = useState('1D')
+  const [bars, setBars] = useState(320)
+  const [session, setSession] = useState<'regular' | 'extended'>('regular')
   const [streamingReport, setStreamingReport] = useState('')
   const [modelStatus, setModelStatus] = useState<LLMStreamStatus | null>(null)
-  const [earlyKline, setEarlyKline] = useState<{ data: KlineRow[]; symbol: string; name: string; dataQuality: KlineDataQuality; valueSnapshot: ValueSnapshot; contextPack: AnalysisContextPack } | null>(null)
+  const [earlyKline, setEarlyKline] = useState<AnalysisRunnerState['earlyKline']>(null)
   const abortRef = useRef<AbortController | null>(null)
   const streamBuf = useRef('')
   const flushTimer = useRef<ReturnType<typeof setTimeout> | 0>(0)
@@ -180,16 +204,16 @@ function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dis
       setStep('kline')
       const [stockInfoResult, klineData, valueSnapshot] = await Promise.all([
         fetchStockName(resolved.code),
-        fetchKlineWithQuality(resolved.code, dataKeys, userId),
+        fetchKlineWithQuality(resolved.code, dataKeys, userId, { bars, interval, session }),
         fetchValueSnapshotWithFetch((u, init) => apiFetch(u as `/api/${string}`, init), resolved.code, dataKeys).catch((): ValueSnapshot => ({ symbol: resolved.code, source: 'none', metrics: null, reason: 'not-found' })),
       ])
       if (klineData.data.length === 0) throw new Error(t('analysis.noKlineData'))
       const name = resolved.stock?.name || stockInfoResult.data?.name || resolved.code
       const contextPack = buildStockAnalysisContextPack({ symbol: resolved.code, name, kline: klineData.data, dataQuality: klineData.quality, valueSnapshot })
-      setEarlyKline({ data: klineData.data, symbol: resolved.code, name, dataQuality: klineData.quality, valueSnapshot, contextPack })
+      setEarlyKline({ data: klineData.data, symbol: resolved.code, name, interval, session, dataQuality: klineData.quality, valueSnapshot, contextPack })
       setStep('llm'); streamBuf.current = ''
       const onDelta = (chunk: string) => { streamBuf.current += chunk; scheduleStreamFlush(streamBuf, flushTimer, setStreamingReport) }
-      const report = await callLLM(configs, resolved.code, name, buildKlinePayload(klineData.data, klineData.quality, contextPack), valueSnapshot, abort.signal, onDelta, setModelStatus)
+      const report = await callLLM(configs, resolved.code, name, buildKlinePayload(klineData.data, klineData.quality, contextPack, interval, session), valueSnapshot, abort.signal, onDelta, setModelStatus)
       clearStreamFlush(flushTimer)
       if (abort.signal.aborted) return
       setStreamingReport(report)
@@ -207,14 +231,14 @@ function useAnalysisRunner(search: StockSearchController, setHasModelConfig: Dis
         valueRuleCodes: valueTrace.ruleCodes,
         klineRows: klineData.data.length,
       }
-      setResult({ report, symbol: resolved.code, name, klineData: klineData.data, dataQuality: klineData.quality, valueSnapshot, contextPack, meta })
+      setResult({ report, symbol: resolved.code, name, klineData: klineData.data, interval, session, dataQuality: klineData.quality, valueSnapshot, contextPack, meta })
     } catch (err) {
       if (abort.signal.aborted) return
       setError(err instanceof Error ? err.message : t('analysis.failed'))
     } finally { clearStreamFlush(flushTimer); setLoading(false); setStep(null) }
   }
 
-  return { loading, result, error, step, streamingReport, modelStatus, earlyKline, setError, handleAnalyze }
+  return { loading, result, error, step, streamingReport, modelStatus, interval, bars, session, setInterval, setBars, setSession, earlyKline, setError, handleAnalyze }
 }
 
 function startAnalysisRequest(
@@ -262,12 +286,24 @@ function SearchForm({
   search,
   loading,
   disabled,
+  interval,
+  bars,
+  session,
+  onIntervalChange,
+  onBarsChange,
+  onSessionChange,
   onAnalyze,
   onClearError,
 }: {
   search: StockSearchController
   loading: boolean
   disabled: boolean
+  interval: string
+  bars: number
+  session: 'regular' | 'extended'
+  onIntervalChange: (v: string) => void
+  onBarsChange: (v: number) => void
+  onSessionChange: (v: 'regular' | 'extended') => void
   onAnalyze: () => void
   onClearError: () => void
 }) {
@@ -284,13 +320,23 @@ function SearchForm({
             listboxId="analysis-stock-search"
           />
         </div>
+        <select value={interval} onChange={(e) => onIntervalChange(e.target.value)} aria-label="K线周期" className="h-10 rounded-lg border border-border bg-background px-2.5 text-xs">
+          {['1D', '1W', '4h', '1h', '15m'].map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+        </select>
+        <select value={bars} onChange={(e) => onBarsChange(Number(e.target.value))} aria-label="K线根数" className="h-10 rounded-lg border border-border bg-background px-2.5 text-xs">
+          {[320, 1000, 3000, 5000, 10000].map((opt) => <option key={opt} value={opt}>{opt} 根</option>)}
+        </select>
+        <label className="flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs text-muted-foreground">
+          <input type="checkbox" checked={session === 'extended'} onChange={(e) => onSessionChange(e.target.checked ? 'extended' : 'regular')} />
+          盘前盘后
+        </label>
         <button onClick={onAnalyze} disabled={disabled} className="flex h-10 shrink-0 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
           {loading ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
           {loading ? t('analysis.analyzing') : t('analysis.start')}
         </button>
       </div>
       <p className="text-xs text-muted-foreground">
-        美股示例：AAPL / NVDA / NASDAQ:TSLA · 加密货币示例：BTCUSDT / ETHUSDT / BINANCE:SOLUSDT（数据源：TradingView）
+        美股示例：AAPL / NVDA / NASDAQ:TSLA · 加密货币示例：BTCUSDT / ETHUSDT / BINANCE:SOLUSDT（支持 Essential 10,000 根 K 线与扩展时段）
       </p>
     </div>
   )
@@ -301,6 +347,8 @@ function AnalysisContent({ runner, onAskAboutRange }: { runner: AnalysisRunnerSt
   if (!result && !loading) return <EmptyAnalysisState />
 
   const kline = result?.klineData ?? earlyKline?.data
+  const klineInterval = result?.interval ?? earlyKline?.interval ?? '1D'
+  const klineSession = result?.session ?? earlyKline?.session ?? 'regular'
   const symbol = result?.symbol ?? earlyKline?.symbol
   const name = result?.name ?? earlyKline?.name
   const report = result?.report ?? streamingReport
@@ -318,7 +366,7 @@ function AnalysisContent({ runner, onAskAboutRange }: { runner: AnalysisRunnerSt
       )}
       <div className="min-h-0 flex-1 overflow-auto pr-1">
         <div className="space-y-6">
-          {kline && dataQuality && <KlineSection symbol={symbol} name={name} klineData={kline} dataQuality={dataQuality} onAskAboutRange={onAskAboutRange} />}
+          {kline && dataQuality && <KlineSection symbol={symbol} name={name} klineData={kline} interval={klineInterval} session={klineSession} dataQuality={dataQuality} onAskAboutRange={onAskAboutRange} />}
           {contextPack && <ContextPackSection pack={contextPack} />}
           {valueSnapshot && <ValueSection snapshot={valueSnapshot} />}
           {report && <ReportSection report={report} streaming={loading && !result} />}
@@ -339,7 +387,7 @@ function ContextPackSection({ pack }: { pack: AnalysisContextPack }) {
   )
 }
 
-function KlineSection({ symbol, name, klineData, dataQuality, compact = false, onAskAboutRange }: { symbol?: string; name?: string; klineData: KlineRow[]; dataQuality: KlineDataQuality; compact?: boolean; onAskAboutRange: (start: string, end: string) => void }) {
+function KlineSection({ symbol, name, klineData, interval = '1D', session = 'regular', dataQuality, compact = false, onAskAboutRange }: { symbol?: string; name?: string; klineData: KlineRow[]; interval?: string; session?: 'regular' | 'extended'; dataQuality: KlineDataQuality; compact?: boolean; onAskAboutRange: (start: string, end: string) => void }) {
   const { t } = usePreferences()
   const wyckoff = useMemo(() => detectWyckoffAnnotations(klineData), [klineData])
   const sessionDates = useMemo(() => klineData.map((row) => row.date), [klineData])
@@ -362,7 +410,7 @@ function KlineSection({ symbol, name, klineData, dataQuality, compact = false, o
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <div><h2 className="text-base font-semibold">{t('analysis.chartTitle')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('analysis.chartSubtitle')}</p></div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground">{klineData.length} {t('common.rows')}</span>
+          <span className="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground">{interval} · {session === 'extended' ? '扩展时段' : '常规时段'} · {klineData.length} {t('common.rows')}</span>
           <DataQualityBadge quality={dataQuality} />
         </div>
       </div>
@@ -442,6 +490,8 @@ function ValueSection({ snapshot, compact = false }: { snapshot: ValueSnapshot; 
           </div>
         ))}
       </div>
+
+      <TradingViewContextStrip metrics={metrics} />
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-lg border border-border bg-muted/40 p-1" role="tablist" aria-label={t('analysis.valueTitle')}>
@@ -538,29 +588,39 @@ async function fetchStockName(_code: string): Promise<{ data: { name?: string } 
   return { data: null }
 }
 
-function buildKlinePayload(data: KlineRow[], quality: KlineDataQuality, contextPack?: AnalysisContextPack): string {
+function buildKlinePayload(
+  data: KlineRow[],
+  quality: KlineDataQuality,
+  contextPack?: AnalysisContextPack,
+  interval = '1D',
+  session: 'regular' | 'extended' = 'regular',
+): string {
   const last = data[data.length - 1]!
   const prev20 = data.slice(-20)
   const ma5 = avg(data.slice(-5).map((d) => d.close))
   const ma20 = avg(prev20.map((d) => d.close))
   const ma50 = data.length >= 50 ? avg(data.slice(-50).map((d) => d.close)) : 0
+  const csvWindow = data.slice(-320)
 
   const summary = [
-    `日线数据摘要（前复权，共${data.length}根，按日期升序；来源=${quality.source}；最新交易日=${quality.latestTradingDate || '未知'}）：`,
+    `K线数据摘要（周期=${interval}，时段=${session === 'extended' ? '盘前盘后扩展' : '常规'}，图表共${data.length}根，按日期升序；来源=${quality.source}；最新=${quality.latestTradingDate || '未知'}）：`,
     `最新收盘：${last.close.toFixed(2)}`,
     `MA5=${ma5.toFixed(2)} MA20=${ma20.toFixed(2)}${ma50 ? ` MA50=${ma50.toFixed(2)}` : ''}`,
-    `近20日最高：${Math.max(...prev20.map((d) => d.high)).toFixed(2)}`,
-    `近20日最低：${Math.min(...prev20.map((d) => d.low)).toFixed(2)}`,
-    `近5日平均量：${avg(data.slice(-5).map((d) => d.volume)).toFixed(0)}`,
-    `近20日平均量：${avg(prev20.map((d) => d.volume)).toFixed(0)}`,
+    `近20根最高：${Math.max(...prev20.map((d) => d.high)).toFixed(2)}`,
+    `近20根最低：${Math.min(...prev20.map((d) => d.low)).toFixed(2)}`,
+    `近5根平均量：${avg(data.slice(-5).map((d) => d.volume)).toFixed(0)}`,
+    `近20根平均量：${avg(prev20.map((d) => d.volume)).toFixed(0)}`,
   ].join('\n')
-  const csvRows = data.map((d) => [d.date, d.open.toFixed(2), d.high.toFixed(2), d.low.toFixed(2), d.close.toFixed(2), Math.round(d.volume)].join(','))
+  const csvRows = csvWindow.map((d) => [d.date, d.open.toFixed(2), d.high.toFixed(2), d.low.toFixed(2), d.close.toFixed(2), Math.round(d.volume)].join(','))
+  const windowNote = data.length > csvWindow.length
+    ? `以下为最近 ${csvWindow.length} 根 OHLCV CSV（图表已渲染全部 ${data.length} 根）。`
+    : `以下为全部 ${csvWindow.length} 根 OHLCV CSV 数据。`
 
   return [
     summary, '',
     contextPack ? formatAnalysisContextPack(contextPack) : '',
     '',
-    '以下是近320个交易日以内的完整日线OHLCV CSV数据。你必须读取这些数据进行判断，不要声称无法读取日线数据。',
+    `${windowNote}你必须读取这些数据进行判断，不要声称无法读取K线数据。`,
     '```csv', 'date,open,high,low,close,volume', ...csvRows, '```',
   ].join('\n')
 }
@@ -579,9 +639,10 @@ export const ANALYSIS_SYSTEM_PROMPT = `你是威科夫分析大师，主框架�
 请用简洁、专业的中文 markdown 回答。`
 
 async function callLLM(configs: Parameters<typeof streamLLMResponseWithFallback>[0], code: string, name: string, klinePayload: string, valueSnapshot: ValueSnapshot, signal?: AbortSignal, onDelta?: (chunk: string) => void, onStatus?: (status: LLMStreamStatus) => void): Promise<string> {
+  const tvContext = formatTradingViewContextPrompt(valueSnapshot.metrics)
   const result = await streamLLMResponseWithFallback(configs, [
     { role: 'system', content: ANALYSIS_SYSTEM_PROMPT },
-    { role: 'user', content: `请分析股票 ${code} ${name}。\n\n${buildValuePrompt(valueSnapshot)}\n\n${klinePayload}` },
+    { role: 'user', content: `请分析股票 ${code} ${name}。\n\n${buildValuePrompt(valueSnapshot)}${tvContext ? `\n\n${tvContext}` : ''}\n\n${klinePayload}` },
   ], { temperature: 0.4, maxTokens: 32_768, signal, onDelta, onStatus })
   if (!result) throw new Error('模型未返回结果，请重试')
   return result

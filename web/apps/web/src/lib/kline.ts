@@ -4,12 +4,18 @@ import type { KlineDataQuality, KlineRow } from '@wyckoff/shared'
 import { apiFetch } from './api-url'
 import { isSelfHostWeb, supabase } from './supabase'
 
-export async function fetchKlineViaTradingView(code: string, bars = 320, interval = '1D'): Promise<KlineRow[]> {
+export async function fetchKlineViaTradingView(
+  code: string,
+  bars = 320,
+  interval = '1D',
+  session: 'regular' | 'extended' = 'regular',
+): Promise<KlineRow[]> {
   if (!isSupportedKlineCode(code)) {
     throw new Error(`当前系统仅支持美股与加密货币（如 AAPL / NVDA / BTCUSDT / ETHUSDT），不支持标的：${code}`)
   }
   const symbol = normalizePortfolioCode(code) || code.trim().toUpperCase()
   const params = new URLSearchParams({ symbol, interval, bars: String(bars) })
+  if (session === 'extended') params.set('session', 'extended')
   const resp = await apiFetch(`/api/market/klines?${params}`)
   const payload = (await resp.json().catch(() => null)) as { data?: KlineRow[]; error?: string } | null
   if (!resp.ok) {
@@ -54,12 +60,16 @@ export async function fetchKlineWithQuality(
   code: string,
   _keys: { tradingviewSessionId?: string | null } = {},
   _userId = '',
+  options: { bars?: number; interval?: string; session?: 'regular' | 'extended' } = {},
 ): Promise<{ data: KlineRow[]; quality: KlineDataQuality }> {
-  const rows = await fetchKlineViaTradingView(code, 320, '1D')
+  const bars = Math.max(10, Math.min(Math.trunc(options.bars ?? 320), 10_000))
+  const interval = options.interval || '1D'
+  const session = options.session === 'extended' ? 'extended' : 'regular'
+  const rows = await fetchKlineViaTradingView(code, bars, interval, session)
   if (!rows.length) {
     throw new Error(`无法从 TradingView 获取 ${code} 的 K 线数据，请检查标的代码或 TradingView 订阅状态。`)
   }
-  return { data: rows, quality: buildKlineDataQuality('tradingview', 320, rows) }
+  return { data: rows, quality: buildKlineDataQuality('tradingview', bars, rows) }
 }
 
 export async function fetchKline(

@@ -15,6 +15,7 @@ export type Env = {
   TRADINGVIEW_SESSION_ID?: string
   TRADINGVIEW_SESSION_ID_SIGN?: string
   TRADINGVIEW_AUTH_TOKEN?: string
+  TRADINGVIEW_WEBHOOK_SECRET?: string
   GEMINI_API_KEY?: string
   GEMINI_MODEL?: string
   GEMINI_BASE_URL?: string
